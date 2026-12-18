@@ -3,7 +3,7 @@ import './style.css';
 import { GyroController } from './controls/GyroController';
 import { GamepadController, GamepadInput } from './controls/GamepadController';
 import { Circuit, TRACK_DEFINITIONS, TrackId, TrackSample } from './sim/Circuit';
-import { BrakingAssistLevel, CarDamageState, DamageMode, F1Physics, TcLevel, WeatherMode } from './sim/F1Physics';
+import { AeroBalance, BrakingAssistLevel, CarDamageState, DamageMode, F1Physics, TcLevel, WeatherMode } from './sim/F1Physics';
 import { F1Audio } from './sim/F1Audio';
 import { buildCircuitScene, BuiltTrackScene } from './render/TrackBuilder';
 import { F1Cockpit, TeamLivery } from './render/F1Cockpit';
@@ -67,7 +67,23 @@ scene.add(sunLight.target);
 const atmosphere = new AtmosphereManager(scene, renderer, hemiLight, sunLight);
 
 // --- Circuit & Simulation Modules ---
-let activeTrackId: TrackId = 'monza';
+const TRACK_STORAGE_KEY = 'f1gyro.track.v1';
+
+function isTrackId(v: string | null | undefined): v is TrackId {
+  return typeof v === 'string' && Object.hasOwn(TRACK_DEFINITIONS, v);
+}
+
+function loadSavedTrack(): TrackId {
+  try {
+    const saved = localStorage.getItem(TRACK_STORAGE_KEY);
+    if (isTrackId(saved)) return saved;
+  } catch {
+    // Storage blocked: start on the default circuit
+  }
+  return 'monza';
+}
+
+let activeTrackId: TrackId = loadSavedTrack();
 let circuit = new Circuit(activeTrackId);
 let builtTrack: BuiltTrackScene = buildCircuitScene(circuit);
 scene.add(builtTrack.group);
@@ -168,7 +184,7 @@ function showToast(msg: string): void {
 }
 
 /** Highlights the buttons whose `data-*` value matches, across both the Launch sheet and the Pit Wall. */
-function setActiveButton(key: 'camMode' | 'track' | 'weather' | 'livery', value: string): void {
+function setActiveButton(key: 'camMode' | 'track' | 'weather' | 'livery' | 'aero', value: string): void {
   const attr = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
   document.querySelectorAll<HTMLButtonElement>(`button[data-${attr}]`).forEach((b) => {
     b.classList.toggle('active', b.dataset[key] === value);
@@ -365,7 +381,7 @@ function formatLapTime(sec: number): string {
   return `${mins}:${String(whole).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
 }
 
-/** Frees geometry, materials and canvas textures so hopping between the 4 circuits never leaks GPU memory. */
+/** Frees geometry, materials and canvas textures so hopping between circuits never leaks GPU memory. */
 function disposeTrackScene(group: THREE.Group): void {
   group.traverse((obj) => {
     const { geometry, material } = obj as Partial<THREE.Mesh>;
@@ -384,6 +400,11 @@ function disposeTrackScene(group: THREE.Group): void {
 function switchTrack(trackId: TrackId): void {
   if (trackId === activeTrackId) return;
   activeTrackId = trackId;
+  try {
+    localStorage.setItem(TRACK_STORAGE_KEY, trackId);
+  } catch {
+    // Private mode: the choice just lasts for this session
+  }
 
   scene.remove(builtTrack.group);
   disposeTrackScene(builtTrack.group);
@@ -413,15 +434,16 @@ function switchTrack(trackId: TrackId): void {
   elTrackName.textContent = circuit.def.name;
 
   setActiveButton('track', trackId);
-  showToast(`LOADED ${circuit.def.name} (${circuit.def.country})`);
+  showToast(`LOADED ${circuit.def.name} (${circuit.def.country})`.toUpperCase());
 }
 
 document.querySelectorAll<HTMLButtonElement>('.track-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const id = btn.dataset.track;
-    if (id && id in TRACK_DEFINITIONS) switchTrack(id as TrackId);
+    if (isTrackId(id)) switchTrack(id);
   });
 });
+setActiveButton('track', activeTrackId);
 
 // --- Wet Weather (physics grip + rain/spray VFX + overcast light + glossy tarmac) ---
 const WET_SKY_TINT = 0xa08c7c; // warm multiply greys out the blue sky
@@ -509,6 +531,54 @@ try {
 } catch {
   // Storage blocked: keep the default livery
 }
+
+// --- Car Setup: Aero / Brake Bias / Diff Lock (persisted, applied live) ---
+const SETUP_STORAGE_KEY = 'f1gyro.setup.v1';
+const AERO_TOASTS: Record<AeroBalance, string> = {
+  low: 'AERO LOW · LESS DRAG, LESS GRIP',
+  balanced: 'AERO BALANCED',
+  high: 'AERO HIGH · MORE GRIP, MORE DRAG',
+};
+const rngBrakeBias = document.getElementById('rng-brake-bias') as HTMLInputElement;
+const rngDiffLock = document.getElementById('rng-diff-lock') as HTMLInputElement;
+const valBrakeBias = document.getElementById('val-brake-bias')!;
+const valDiffLock = document.getElementById('val-diff-lock')!;
+
+function syncSetupControls(): void {
+  const { aeroBalance, brakeBias, diffLock } = physics.setup;
+  setActiveButton('aero', aeroBalance);
+  rngBrakeBias.value = String(brakeBias);
+  rngDiffLock.value = String(diffLock);
+  valBrakeBias.textContent = `${brakeBias}%`;
+  valDiffLock.textContent = `${diffLock}%`;
+}
+
+function updateSetup(patch: Parameters<F1Physics['applySetup']>[0]): void {
+  physics.applySetup(patch);
+  syncSetupControls();
+  try {
+    localStorage.setItem(SETUP_STORAGE_KEY, JSON.stringify(physics.setup));
+  } catch {
+    // Private mode: the setup just lasts for this session
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('button[data-aero]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    updateSetup({ aeroBalance: btn.dataset.aero });
+    if (running) showToast(AERO_TOASTS[physics.setup.aeroBalance]);
+  });
+});
+rngBrakeBias.addEventListener('input', () => updateSetup({ brakeBias: rngBrakeBias.valueAsNumber }));
+rngDiffLock.addEventListener('input', () => updateSetup({ diffLock: rngDiffLock.valueAsNumber }));
+
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem(SETUP_STORAGE_KEY) ?? 'null');
+  if (saved && typeof saved === 'object') physics.applySetup(saved);
+} catch {
+  // Storage blocked or corrupt: keep the default setup
+}
+syncSetupControls();
 
 // --- Broadcast Sector Splits & Pit Wall Lap History ---
 let sectorPillTimeout: number | undefined;

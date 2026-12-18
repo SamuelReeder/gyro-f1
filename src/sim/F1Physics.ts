@@ -31,11 +31,35 @@ export interface PhysicsSettings {
   abs: boolean;
   brakingAssist: BrakingAssistLevel;
   steeringAssist: boolean;
-  brakeBiasFront: number; // 0.50 .. 0.64 (default 0.59)
   damageMode: DamageMode; // 'off' | 'reduced' | 'sim' (default 'sim')
   tireCompound: TireCompound; // 'soft' | 'medium' | 'hard' (default 'soft')
   weather: WeatherMode; // 'dry' | 'wet' (default 'dry')
 }
+
+export type AeroBalance = 'low' | 'balanced' | 'high';
+
+/** Garage setup, adjustable live from the Pit Wall. */
+export interface CarSetup {
+  aeroBalance: AeroBalance;
+  brakeBias: number; // % front, BRAKE_BIAS_RANGE
+  diffLock: number; // % on-throttle lock, DIFF_LOCK_RANGE
+}
+
+export const BRAKE_BIAS_RANGE = { min: 50, max: 64 } as const;
+export const DIFF_LOCK_RANGE = { min: 50, max: 90 } as const;
+
+export const DEFAULT_CAR_SETUP: Readonly<CarSetup> = {
+  aeroBalance: 'balanced',
+  brakeBias: 56,
+  diffLock: 65,
+};
+
+/** Wing package multipliers on the baseline downforce and drag coefficients. */
+const AERO_PACKAGES: Record<AeroBalance, { downforce: number; drag: number }> = {
+  low: { downforce: 0.92, drag: 0.9 }, // Monza spec
+  balanced: { downforce: 1, drag: 1 },
+  high: { downforce: 1.12, drag: 1.09 }, // Monaco / Silverstone spec
+};
 
 export interface WheelTelemetry {
   omega: number; // rad/s
@@ -107,11 +131,13 @@ export class F1Physics {
     abs: true,
     brakingAssist: 'low',
     steeringAssist: true,
-    brakeBiasFront: 0.59,
     damageMode: 'sim',
     tireCompound: 'soft',
     weather: 'dry',
   };
+
+  /** Read every physics step, so changes apply immediately. Use applySetup() for unvalidated input. */
+  public setup: CarSetup = { ...DEFAULT_CAR_SETUP };
 
   // F1 Car physical parameters (modern 2025/2026 spec)
   private readonly mass = 798; // kg
@@ -347,6 +373,18 @@ export class F1Physics {
     }
   }
 
+  /** Merges a partial setup: numbers are clamped to their range, invalid fields are ignored. */
+  public applySetup(patch: Partial<Record<keyof CarSetup, unknown>>): void {
+    const { aeroBalance: aero, brakeBias, diffLock } = patch;
+    if (aero === 'low' || aero === 'balanced' || aero === 'high') this.setup.aeroBalance = aero;
+    if (typeof brakeBias === 'number' && Number.isFinite(brakeBias)) {
+      this.setup.brakeBias = clamp(brakeBias, BRAKE_BIAS_RANGE.min, BRAKE_BIAS_RANGE.max);
+    }
+    if (typeof diffLock === 'number' && Number.isFinite(diffLock)) {
+      this.setup.diffLock = clamp(diffLock, DIFF_LOCK_RANGE.min, DIFF_LOCK_RANGE.max);
+    }
+  }
+
   /** Fit a fresh, blanket-warmed set of the given compound. */
   public setTireCompound(compound: TireCompound): void {
     this.settings.tireCompound = compound;
@@ -571,14 +609,15 @@ export class F1Physics {
     // Aerodynamic forces
     const vSq = this.vf * Math.abs(this.vf);
     const speedSq = this.vf * this.vf;
-    const downforceTotal = this.aeroDownforceK * speedSq;
+    const aeroPackage = AERO_PACKAGES[this.setup.aeroBalance];
+    const downforceTotal = this.aeroDownforceK * aeroPackage.downforce * speedSq;
     const slipstream = this.telemetry.slipstream;
     const downforceFront =
       downforceTotal * this.aeroFrontSplit * damage.frontAeroMul * (1 - this.dirtyAirFrontLoss * slipstream);
     const downforceRear = downforceTotal * (1 - this.aeroFrontSplit) * damage.rearAeroMul;
     // Wet: standing-water hydrodynamic drag on the tires (+0.08 * v^2)
     const dragForce =
-      (((this.drsActive ? this.aeroDragDrsK : this.aeroDragK) + damage.dragAdd) *
+      (((this.drsActive ? this.aeroDragDrsK : this.aeroDragK) * aeroPackage.drag + damage.dragAdd) *
         (1 - this.slipstreamDragCut * slipstream) +
         (wet ? 0.08 : 0)) *
       vSq;
@@ -662,7 +701,11 @@ export class F1Physics {
 
     // Limited-slip differential torque split between RL & RR
     const diffSpeed = this.wheelOmega[2] - this.wheelOmega[3];
-    const diffLockTorque = clamp(diffSpeed * 42, -550, 550);
+    // Setup lock ramps in with throttle, relative to the 65% baseline; coasting keeps the baseline
+    const onThrottle = clamp(effectiveThrottle * 2, 0, 1);
+    const diffLockMul = 1 + (this.setup.diffLock / DEFAULT_CAR_SETUP.diffLock - 1) * onThrottle;
+    const diffLockMax = 550 * diffLockMul;
+    const diffLockTorque = clamp(diffSpeed * 42 * diffLockMul, -diffLockMax, diffLockMax);
     const rearTorqueL = driveTorqueTotal * 0.5 - diffLockTorque;
     const rearTorqueR = driveTorqueTotal * 0.5 + diffLockTorque;
 
@@ -674,11 +717,12 @@ export class F1Physics {
     // ~4.9–5.1G initial hit at 330 km/h tapering to ~2.4–2.5G at low speed (~106–111m / ~2.2s from 330 -> 75 km/h),
     // locking fronts before rears as aero bleeds off (requiring real trail-braking when ABS is off).
     const maxTotalBrakeTorque = 6800 + 0.98 * speedSq; // N·m total across all 4 corners (~15,100 at 330 km/h -> ~7,400 at 90 km/h)
-    const frontBrakePerWheel = maxTotalBrakeTorque * this.settings.brakeBiasFront * 0.5 * this.brakePressureSmoothed;
+    const brakeBiasFront = this.setup.brakeBias / 100;
+    const frontBrakePerWheel = maxTotalBrakeTorque * brakeBiasFront * 0.5 * this.brakePressureSmoothed;
     // Authentic F1 Brake-By-Wire (BBW): automatically trims rear hydraulic caliper pressure to compensate for
     // engine/MGU-K braking torque so rear axle never snaps into early lockup ahead of the fronts!
     const rearEngineBrakeAbs = driveTorqueTotal < 0 && this.vf > 1 ? -driveTorqueTotal : 0;
-    const rearBrakeTotalRaw = maxTotalBrakeTorque * (1 - this.settings.brakeBiasFront) * this.brakePressureSmoothed;
+    const rearBrakeTotalRaw = maxTotalBrakeTorque * (1 - brakeBiasFront) * this.brakePressureSmoothed;
     const rearBrakePerWheel = Math.max(0, rearBrakeTotalRaw - rearEngineBrakeAbs * 0.92) * 0.5;
 
     // Wheel mounting positions in car local frame: (x = +right, z = +forward for math)
@@ -859,7 +903,13 @@ export class F1Physics {
     const yawAccel = sumYawTorque / this.yawInertia;
     this.yawRate += yawAccel * dt;
     // Slight aero yaw damping (+ extra yaw stability when TC Full is enabled!)
-    const yawDamp = this.settings.tractionControl === 'full' ? 1.35 : 0.35;
+    const baseYawDamp = 0.35;
+    // A tighter diff ties the rear wheels together, so the axle resists yaw on throttle: -0.35 at 50% lock
+    // (free rotation, net damping never below zero), 0 at 65%, about +1.2 at 90% (planted exits)
+    const lockSpan =
+      (this.setup.diffLock - DIFF_LOCK_RANGE.min) / (DEFAULT_CAR_SETUP.diffLock - DIFF_LOCK_RANGE.min);
+    const diffYawDamp = baseYawDamp * (Math.pow(lockSpan, 1.5) - 1) * onThrottle;
+    const yawDamp = baseYawDamp + (this.settings.tractionControl === 'full' ? 1 : 0) + diffYawDamp;
     this.yawRate *= 1 - Math.min(0.08, dt * yawDamp);
 
     // Integrate world position & heading (yaw decreases when turning right)
