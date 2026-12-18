@@ -948,3 +948,153 @@ body,
   border-color: var(--red);
   color: #fff;
 }
+
+/* --- Live PB Delta Badge (beside lap time) --- */
+.delta-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  padding: 0 5px;
+  border-radius: 4px;
+  line-height: 15px;
+  align-self: center;
+}
+
+.delta-badge.ahead {
+  color: #5ef29a;
+  background: rgba(22, 224, 101, 0.14);
+}
+
+.delta-badge.behind {
+  color: #ff5a52;
+  background: rgba(225, 6, 0, 0.16);
+}
+
+/* --- Whisper-Quiet Corner Minimap (bottom-left; raised above THUMB brake pad) --- */
+.hud-minimap {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  width: 112px;
+  height: 112px;
+  opacity: 0.82;
+  pointer-events: none;
+  transition: opacity 0.22s, bottom 0.22s;
+}
+
+#hud-root.thumb-mode .hud-minimap {
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 158px);
+}
+
+#hud-root.immersive .hud-minimap {
+  opacity: 0;
+}
+
+/* --- ERS Battery hairline + tappable Overtake micro pill (beside telemetry dock) --- */
+.telemetry-dock {
+  position: relative;
+}
+
+.ers-pill {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 38px;
+  padding: 5px 6px 6px;
+  border-radius: 10px;
+  background: rgba(8, 11, 18, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(245, 247, 251, 0.7);
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  transition: border-color 0.15s, box-shadow 0.15s, color 0.15s;
+}
+
+.ers-label {
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  line-height: 1;
+}
+
+.ers-hairline {
+  width: 100%;
+  height: 2px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  display: block;
+}
+
+.ers-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 99px;
+  background: #38bdf8;
+}
+
+.ers-pill.harvest .ers-fill {
+  background: #16e065;
+}
+
+.ers-pill.boost {
+  color: #ffd84a;
+  border-color: rgba(255, 216, 74, 0.8);
+  box-shadow: 0 0 12px rgba(255, 200, 40, 0.55);
+}
+
+.ers-pill.boost .ers-fill {
+  background: #ffd84a;
+}
+
+#hud-root.immersive .ers-pill,
+#hud-root.immersive .status-pill {
+  pointer-events: none;
+}
+
+/* --- F1 5-Red-Lights Start Pod --- */
+.start-lights {
+  position: absolute;
+  top: calc(max(10px, env(safe-area-inset-top)) + 40px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 12px;
+  background: rgba(6, 8, 12, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 0.5s;
+}
+
+.sl-led {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2a0605;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+  transition: background 0.06s, box-shadow 0.06s;
+}
+
+.sl-led.on {
+  background: radial-gradient(circle at 40% 35%, #ff8a80, #ff1a0e 55%, #b30400);
+  box-shadow: 0 0 10px rgba(255, 30, 16, 0.85);
+}
+
+.start-lights.go {
+  opacity: 0;
+  pointer-events: none;
+}
