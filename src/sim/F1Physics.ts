@@ -84,6 +84,7 @@ export interface CarTelemetry {
   tires: TireThermalState;
   ers: ERSState;
   weather: WeatherMode;
+  slipstream: number; // 0..1 tow from a car ahead
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -136,6 +137,8 @@ export class F1Physics {
   private readonly aeroFrontSplit = 0.44;
   private readonly aeroDragK = 0.54; // ~335 km/h top speed
   private readonly aeroDragDrsK = 0.41; // ~355 km/h with DRS
+  private readonly slipstreamDragCut = 0.22; // max drag reduction in a full tow
+  private readonly dirtyAirFrontLoss = 0.08; // max front downforce loss in a full tow
 
   // Steering: ±180° steering wheel maps to ±21° front road wheel lock (authentic ~8.6:1 F1 rack)
   private readonly maxRoadSteerRad = (21.5 * Math.PI) / 180;
@@ -253,6 +256,7 @@ export class F1Physics {
       tires: createFreshTireState(this.settings.tireCompound),
       ers: createFreshErsState(),
       weather: this.settings.weather,
+      slipstream: 0,
     };
   }
 
@@ -282,6 +286,7 @@ export class F1Physics {
     this.telemetry.damage = createHealthyDamageState();
     this.telemetry.tires = createFreshTireState(this.settings.tireCompound);
     this.telemetry.ers = createFreshErsState();
+    this.telemetry.slipstream = 0;
     const sample = this.circuit.samplePoint(this.x, this.z);
     this.lastTrackIdx = sample.index;
     this.telemetry.trackSample = sample;
@@ -352,6 +357,64 @@ export class F1Physics {
   public toggleErsOvertake(): void {
     const ers = this.telemetry.ers;
     ers.overtakeActive = !ers.overtakeActive && ers.battery > 0.02;
+  }
+
+  /** Tow strength (0..1) from a car ahead; holds until the next call. */
+  public setExternalSlipstream(factor: number): void {
+    this.telemetry.slipstream = clamp(factor, 0, 1);
+  }
+
+  /**
+   * Resolves contact with another car of equal mass. The normal points from the other car toward this one;
+   * `relSpeedMs` is the closing speed along it (0 = resting contact: push-out only).
+   */
+  public applyExternalCollision(
+    pushX: number,
+    pushZ: number,
+    normalX: number,
+    normalZ: number,
+    relSpeedMs: number,
+    hitWorldX: number,
+    hitWorldY: number,
+    hitWorldZ: number
+  ): void {
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const dx = hitWorldX - this.x;
+    const dz = hitWorldZ - this.z;
+    const localImpactFwd = dx * -sinY + dz * -cosY;
+    const localImpactX = dx * cosY + dz * -sinY;
+    const t = this.telemetry;
+
+    this.x += pushX;
+    this.z += pushZ;
+    t.x = this.x;
+    t.z = this.z;
+    if (!(relSpeedMs > 0)) return;
+
+    const nF = normalX * -sinY + normalZ * -cosY;
+    const nR = normalX * cosY + normalZ * -sinY;
+    const restitution = clamp(0.35 - relSpeedMs * 0.006, 0.1, 0.35);
+    const invMass = 1 / this.mass;
+    const armN = localImpactFwd * nR - localImpactX * nF; // yaw lever (+ = clockwise)
+    const jN = ((1 + restitution) * relSpeedMs) / (2 * invMass + (armN * armN) / this.yawInertia);
+    // Off-centre hits mostly spin the car; still shed half the closing speed so the cars separate
+    const dvN = Math.max(jN * invMass, relSpeedMs * 0.5);
+    this.vf += nF * dvN;
+    this.vr += nR * dvN;
+    this.yawRate = clamp(this.yawRate + (armN * jN) / this.yawInertia, -7, 7);
+    t.speedMs = Math.hypot(this.vf, this.vr);
+    t.speedKmh = Math.abs(this.vf) * 3.6;
+
+    applyImpactToDamage(
+      t.damage,
+      this.settings.damageMode,
+      relSpeedMs,
+      localImpactX,
+      localImpactFwd,
+      { x: hitWorldX, y: hitWorldY, z: hitWorldZ },
+      { x: normalX, z: normalZ }
+    );
   }
 
   /** Engine torque curve (N·m) for 1.6L V6 Turbo-Hybrid + MGU-K (~1000 hp peak) */
@@ -509,11 +572,16 @@ export class F1Physics {
     const vSq = this.vf * Math.abs(this.vf);
     const speedSq = this.vf * this.vf;
     const downforceTotal = this.aeroDownforceK * speedSq;
-    const downforceFront = downforceTotal * this.aeroFrontSplit * damage.frontAeroMul;
+    const slipstream = this.telemetry.slipstream;
+    const downforceFront =
+      downforceTotal * this.aeroFrontSplit * damage.frontAeroMul * (1 - this.dirtyAirFrontLoss * slipstream);
     const downforceRear = downforceTotal * (1 - this.aeroFrontSplit) * damage.rearAeroMul;
     // Wet: standing-water hydrodynamic drag on the tires (+0.08 * v^2)
     const dragForce =
-      ((this.drsActive ? this.aeroDragDrsK : this.aeroDragK) + damage.dragAdd + (wet ? 0.08 : 0)) * vSq;
+      (((this.drsActive ? this.aeroDragDrsK : this.aeroDragK) + damage.dragAdd) *
+        (1 - this.slipstreamDragCut * slipstream) +
+        (wet ? 0.08 : 0)) *
+      vSq;
 
     // Dynamic vertical load transfer (static + aero + longitudinal + lateral)
     const staticFront = this.mass * this.gravity * (this.cgRearDist / this.wheelbase);
