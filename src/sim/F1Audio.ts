@@ -175,6 +175,15 @@ export class F1Audio {
   private kerbOsc: OscillatorNode | null = null;
   private kerbGain: GainNode | null = null;
 
+  // Gravel-trap stone spray & titanium skid-block floor scrape sparks
+  private gravelFilter: BiquadFilterNode | null = null;
+  private gravelGain: GainNode | null = null;
+  private scrapeFilter: BiquadFilterNode | null = null;
+  private scrapeGain: GainNode | null = null;
+  private nextStoneTickTime = 0;
+  private nextBottomScrapeTime = 0;
+  private lastImpactId = 0;
+
   // Dynamic state tracking for real gearshift & overrun events
   private hasPrevGear = false;
   private prevGear = 1;
@@ -410,6 +419,32 @@ export class F1Audio {
     kerbGain.gain.value = 0;
     kerbOsc.connect(kerbFilter).connect(kerbGain).connect(master);
 
+    // Gravel trap: crunchy high-frequency stone spray against floor & sidepods
+    const gravelHp = ctx.createBiquadFilter();
+    gravelHp.type = 'highpass';
+    gravelHp.frequency.value = 1300;
+    gravelHp.Q.value = 0.7;
+    const gravelFilter = ctx.createBiquadFilter();
+    gravelFilter.type = 'bandpass';
+    gravelFilter.frequency.value = 3000;
+    gravelFilter.Q.value = 0.9;
+    const gravelGain = ctx.createGain();
+    gravelGain.gain.value = 0;
+    mkLoopNoise().connect(gravelHp).connect(gravelFilter).connect(gravelGain).connect(master);
+
+    // Titanium skid-block scrape: bright metallic sizzle
+    const scrapeHp = ctx.createBiquadFilter();
+    scrapeHp.type = 'highpass';
+    scrapeHp.frequency.value = 2600;
+    scrapeHp.Q.value = 0.8;
+    const scrapeFilter = ctx.createBiquadFilter();
+    scrapeFilter.type = 'bandpass';
+    scrapeFilter.frequency.value = 4800;
+    scrapeFilter.Q.value = 2.6;
+    const scrapeGain = ctx.createGain();
+    scrapeGain.gain.value = 0;
+    mkLoopNoise().connect(scrapeHp).connect(scrapeFilter).connect(scrapeGain).connect(master);
+
     // Start all continuous sources synchronously
     oscBankA.start();
     oscBankB.start();
@@ -444,6 +479,10 @@ export class F1Audio {
     this.windGain = windGain;
     this.kerbOsc = kerbOsc;
     this.kerbGain = kerbGain;
+    this.gravelFilter = gravelFilter;
+    this.gravelGain = gravelGain;
+    this.scrapeFilter = scrapeFilter;
+    this.scrapeGain = scrapeGain;
     this.initialized = true;
   }
 
@@ -605,7 +644,101 @@ export class F1Audio {
     }
   }
 
+  /** One-shot filtered noise burst on the transient bus (auto-disconnects). */
+  private playNoiseBurst(
+    start: number,
+    dur: number,
+    type: BiquadFilterType,
+    freq: number,
+    freqEnd: number,
+    q: number,
+    peak: number
+  ): void {
+    if (!this.ctx || !this.transientBus || !this.noiseBuf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = type;
+    filt.frequency.setValueAtTime(freq, start);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), start + dur);
+    filt.Q.value = q;
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(Math.max(0.0002, peak), start + Math.min(0.004, dur * 0.2));
+    env.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    src.connect(filt).connect(env).connect(this.transientBus);
+    const offset = Math.random() * Math.max(0.1, this.noiseBuf.duration - dur - 0.05);
+    src.start(start, offset, dur + 0.01);
+    src.onended = () => {
+      src.disconnect();
+      filt.disconnect();
+      env.disconnect();
+    };
+  }
+
+  /** One-shot pitch-swept oscillator on the transient bus (auto-disconnects). */
+  private playToneSweep(start: number, type: OscillatorType, f0: number, f1: number, dur: number, peak: number): void {
+    if (!this.ctx || !this.transientBus) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, start);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), start + dur);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(Math.max(0.0002, peak), start + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    osc.connect(env).connect(this.transientBus);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+  }
+
+  /**
+   * Barrier impact: deep low-frequency thump + carbon-fibre shatter/crunch + brief metallic rattle,
+   * all scaled by impact severity (0..1).
+   */
+  private triggerCrash(now: number, severity: number): void {
+    const sev = clamp(Number.isFinite(severity) ? severity : 0, 0, 1);
+    const amp = 0.3 + sev * 0.7;
+
+    // 1. Deep barrier thump (chest-hit sine drop + low noise body)
+    const thumpDur = 0.28 + sev * 0.4;
+    this.playToneSweep(now, 'sine', 96 + sev * 20, 30, thumpDur, 0.95 * amp);
+    this.playToneSweep(now, 'triangle', 190, 55, thumpDur * 0.5, 0.35 * amp);
+    this.playNoiseBurst(now, 0.12 + sev * 0.22, 'lowpass', 520, 140, 0.9, 0.7 * amp);
+
+    // 2. Carbon-fibre shatter / crunch: bright broadband burst + scattered splinter cracks
+    this.playNoiseBurst(now + 0.004, 0.1 + sev * 0.2, 'bandpass', 3400, 1700, 0.7, 0.62 * amp);
+    const shards = 4 + Math.round(sev * 10);
+    for (let i = 0; i < shards; i++) {
+      const st = now + 0.01 + Math.random() * (0.08 + sev * 0.28);
+      const f = 1800 + Math.random() * 4200;
+      this.playNoiseBurst(st, 0.012 + Math.random() * 0.03, 'bandpass', f, f * 0.7, 3 + Math.random() * 4, (0.18 + Math.random() * 0.22) * amp);
+    }
+
+    // 3. Brief metallic rattle: inharmonic ringing partials + loose-part ticks
+    const partials = [523, 1187, 1913, 2741];
+    for (let i = 0; i < partials.length; i++) {
+      const f = partials[i] * (0.94 + Math.random() * 0.12);
+      this.playToneSweep(now + 0.02 + i * 0.006, 'triangle', f, f * 0.97, 0.18 + sev * 0.3, (0.07 - i * 0.012) * amp);
+    }
+    const ticks = 3 + Math.round(sev * 7);
+    for (let i = 0; i < ticks; i++) {
+      const st = now + 0.08 + Math.random() * (0.25 + sev * 0.45);
+      const f = 2600 + Math.random() * 2600;
+      this.playNoiseBurst(st, 0.018 + Math.random() * 0.02, 'bandpass', f, f, 9, (0.08 + Math.random() * 0.1) * amp);
+    }
+  }
+
   public update(t: CarTelemetry): void {
+    // Track impact ids even while muted so stale crashes never replay on unmute
+    const impact = t.damage ? t.damage.lastImpact : null;
+    const newImpact = impact && impact.id !== this.lastImpactId ? impact : null;
+    if (impact) this.lastImpactId = impact.id;
+
     if (!this.initialized || !this.ctx || !this.enabled) return;
     if (this.ctx.state !== 'running') return;
 
@@ -737,6 +870,49 @@ export class F1Audio {
       this.kerbGain!.gain.setTargetAtTime(clamp(speedMs / 32, 0.22, 0.48), now, 0.014);
     } else {
       this.kerbGain!.gain.setTargetAtTime(0, now, 0.025);
+    }
+
+    // --- 6. Barrier Crash Impact ---
+    if (newImpact) this.triggerCrash(now, newImpact.severity);
+
+    // --- 7. Gravel Trap Stone Spray (full in gravel, softer on grass/paved runoff) ---
+    const ts = t.trackSample;
+    const offtrack = t.offTrack || (ts && ts.surface === 'offtrack');
+    if (offtrack && speedMs > 8) {
+      const drag = ts ? ts.rollingDragMul : 5;
+      const runoffMix = drag > 4.5 ? 1 : drag > 3 ? 0.3 : 0.12; // gravel 5.2 / grass 3.8 / asphalt 1.15
+      const spray = clamp((speedMs - 8) / 40, 0.15, 1) * runoffMix;
+      // Random gain/pitch jitter per frame gives the crunchy stone rattle texture
+      const jitter = 0.7 + Math.random() * 0.6;
+      this.gravelFilter!.frequency.setTargetAtTime(2200 + spray * 1800 + Math.random() * 900, now, 0.01);
+      this.gravelGain!.gain.setTargetAtTime(spray * 0.32 * jitter, now, 0.012);
+      if (runoffMix >= 1 && now >= this.nextStoneTickTime) {
+        const f = 2400 + Math.random() * 4200;
+        this.playNoiseBurst(now, 0.01 + Math.random() * 0.02, 'bandpass', f, f * 0.8, 6, (0.08 + Math.random() * 0.12) * spray);
+        this.nextStoneTickTime = now + 0.008 + Math.random() * (0.05 - spray * 0.035);
+      }
+    } else {
+      this.gravelGain!.gain.setTargetAtTime(0, now, 0.04);
+    }
+
+    // --- 8. Titanium Skid-Block Floor Scrape Sparks (kerb strikes / high-speed bottoming) ---
+    if (t.onKerb && speedMs > 30) {
+      const scrape = clamp((speedMs - 30) / 45, 0.3, 1);
+      this.scrapeFilter!.frequency.setTargetAtTime(3800 + Math.random() * 2600, now, 0.008);
+      this.scrapeGain!.gain.setTargetAtTime(scrape * 0.16 * (0.6 + Math.random() * 0.8), now, 0.01);
+    } else {
+      this.scrapeGain!.gain.setTargetAtTime(0, now, 0.03);
+    }
+    if (speedKmh > 240 && now >= this.nextBottomScrapeTime) {
+      if (this.nextBottomScrapeTime > 0) {
+        const hs = clamp((speedKmh - 240) / 90, 0, 1);
+        const dur = 0.08 + Math.random() * 0.18;
+        this.playNoiseBurst(now, dur, 'bandpass', 5200 + Math.random() * 1800, 3600, 2.4, 0.07 + hs * 0.09);
+        this.playNoiseBurst(now, dur * 0.6, 'highpass', 7000, 5200, 0.8, 0.04 + hs * 0.05);
+      }
+      this.nextBottomScrapeTime = now + 0.7 + Math.random() * 2.6;
+    } else if (speedKmh <= 240) {
+      this.nextBottomScrapeTime = 0;
     }
   }
 }
