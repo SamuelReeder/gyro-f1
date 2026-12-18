@@ -1,0 +1,841 @@
+import * as THREE from 'three';
+
+export type TrackId = 'monza' | 'redbullring';
+export type SurfaceType = 'asphalt' | 'kerb' | 'offtrack';
+export type RunoffType = 'grass' | 'asphalt' | 'gravel';
+
+export interface CornerDef {
+  name: string;
+  startProgress: number;
+  endProgress: number;
+}
+
+export interface DrsZoneDef {
+  startProgress: number;
+  endProgress: number;
+}
+
+export interface TrackDefinition {
+  id: TrackId;
+  name: string;
+  country: string;
+  controlPoints: Array<[number, number, number]>;
+  halfWidth: number;
+  runoffHalfWidth: number;
+  corners: CornerDef[];
+  drsZones: DrsZoneDef[];
+  alpineMountains: boolean;
+}
+
+export interface TrackSample {
+  index: number;
+  progress: number;
+  lateralOffset: number;
+  height: number;
+  tangent: THREE.Vector3;
+  right: THREE.Vector3;
+  normal: THREE.Vector3;
+  center: THREE.Vector3;
+  surface: SurfaceType;
+  frictionMul: number;
+  rollingDragMul: number;
+  onKerb: boolean;
+  wallPenetration: number;
+  wallPushDirX: number;
+  wallPushDirZ: number;
+  sector: 1 | 2 | 3;
+  inDrsZone: boolean;
+  cornerName: string;
+}
+
+export interface TrackNode {
+  pos: THREE.Vector3;
+  tangent: THREE.Vector3;
+  right: THREE.Vector3;
+  normal: THREE.Vector3;
+  bankRad: number;
+  curvature: number; // + right turn, - left turn (1/m)
+  dist: number;
+  progress: number;
+  leftKerb: boolean;
+  rightKerb: boolean;
+  leftBarrierDist: number;
+  rightBarrierDist: number;
+  leftRunoffType: RunoffType;
+  rightRunoffType: RunoffType;
+  isMonzaEscapeZone: boolean;
+  leftRunoffWidth: number;
+  rightRunoffWidth: number;
+  /** Ideal F1 speed (m/s) through this point for dynamic racing line & braking assist */
+  idealSpeedMs: number;
+  /** Braking zone intensity [0 = full throttle, 0.5 = lift, 1 = heavy braking] */
+  brakeZoneIntensity: number;
+  /** Ideal lateral racing-line offset (- = left, + = right) */
+  racingLineOffset: number;
+}
+
+export interface BrakingBoard {
+  pos: THREE.Vector3;
+  tangent: THREE.Vector3;
+  right: THREE.Vector3;
+  distanceMeters: 150 | 100 | 50;
+  side: 1 | -1;
+}
+
+/**
+ * Faithfully proportioned real-world Formula 1 Grand Prix circuits:
+ * 1. Autodromo Nazionale Monza (Italian GP, ~5.75 km)
+ * 2. Red Bull Ring, Spielberg (Austrian GP, ~4.32 km, 65m elevation change)
+ */
+export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
+  monza: {
+    id: 'monza',
+    name: 'MONZA',
+    country: 'ITALY',
+    halfWidth: 7.4,
+    runoffHalfWidth: 19.0,
+    alpineMountains: false,
+    controlPoints: [
+      // Start/Finish Main Straight (heading North -Z)
+      [0, 0, 560],
+      [0, 0, 220],
+      [0, 0, -140],
+      [0, 0, -490],
+
+      // T1-T2 Variante del Rettifilo (iconic heavy-braking right-left chicane)
+      [4, 0, -560],
+      [34, 0, -600],
+      [20, 0, -650],
+      [48, 0.2, -705],
+
+      // T3 Curva Grande / Biassono (sweeping flat-out right-hander)
+      [115, 0.8, -795],
+      [225, 1.5, -875],
+      [365, 2.2, -905],
+      [515, 2.8, -885],
+      [655, 3.3, -820],
+
+      // T4-T5 Variante della Roggia (left-right chicane)
+      [740, 3.8, -755],
+      [760, 3.8, -708],
+      [818, 4.0, -728],
+      [875, 4.3, -680],
+
+      // T6 Curva di Lesmo 1
+      [975, 5.2, -600],
+      [1045, 5.6, -515],
+      [1050, 5.2, -415],
+
+      // Chute & T7 Curva di Lesmo 2
+      [1020, 4.8, -305],
+      [990, 4.3, -210],
+      [925, 3.8, -145],
+      [825, 3.2, -110],
+
+      // Serraglio Straight (heading SW toward Ascari)
+      [660, 2.4, -55],
+      [495, 1.8, 20],
+      [365, 1.4, 110],
+
+      // T8-T9-T10 Variante Ascari (fast left-right-left)
+      [300, 1.2, 185],
+      [342, 1.2, 260],
+      [288, 0.9, 335],
+      [322, 0.8, 415],
+
+      // Rettilineo Centrale Back Straight (heading South +Z)
+      [325, 0.5, 620],
+      [325, 0.3, 850],
+      [318, 0.1, 1055],
+
+      // T11 Curva Alboreto (Parabolica — long opening-radius 180° right-hander)
+      [295, 0, 1155],
+      [230, 0, 1225],
+      [135, 0, 1235],
+      [48, 0, 1165],
+      [8, 0, 1025],
+      [0, 0, 810],
+    ],
+    corners: [
+      { name: 'MAIN STRAIGHT', startProgress: 0.0, endProgress: 0.14 },
+      { name: 'T1-2 RETTIFILO', startProgress: 0.14, endProgress: 0.21 },
+      { name: 'T3 CURVA GRANDE', startProgress: 0.21, endProgress: 0.33 },
+      { name: 'T4-5 ROGGIA', startProgress: 0.33, endProgress: 0.41 },
+      { name: 'T6 LESMO 1', startProgress: 0.41, endProgress: 0.48 },
+      { name: 'T7 LESMO 2', startProgress: 0.48, endProgress: 0.56 },
+      { name: 'SERRAGLIO', startProgress: 0.56, endProgress: 0.66 },
+      { name: 'T8-10 ASCARI', startProgress: 0.66, endProgress: 0.75 },
+      { name: 'BACK STRAIGHT', startProgress: 0.75, endProgress: 0.87 },
+      { name: 'T11 PARABOLICA', startProgress: 0.87, endProgress: 0.98 },
+      { name: 'MAIN STRAIGHT', startProgress: 0.98, endProgress: 1.0 },
+    ],
+    drsZones: [
+      { startProgress: 0.01, endProgress: 0.13 },
+      { startProgress: 0.76, endProgress: 0.87 },
+    ],
+  },
+
+  redbullring: {
+    id: 'redbullring',
+    name: 'RED BULL RING',
+    country: 'AUSTRIA',
+    halfWidth: 7.4,
+    runoffHalfWidth: 20.0,
+    alpineMountains: true,
+    controlPoints: [
+      // Start/Finish Main Straight (uphill heading North -Z)
+      [0, 0, 250],
+      [0, 7, 10],
+      [0, 16, -240],
+      [0, 24, -460],
+
+      // T1 Niki Lauda Kurve (steep uphill 95° right)
+      [25, 27, -535],
+      [110, 31, -560],
+
+      // T2 kink & steep uphill DRS straight (+35m climb!)
+      [255, 41, -565],
+      [425, 53, -595],
+      [605, 62, -638],
+      [735, 65, -665],
+
+      // T3 Remus Hairpin (tight uphill right-hand switchback)
+      [795, 65, -630],
+      [780, 63, -555],
+      [715, 58, -485],
+
+      // Long downhill DRS straight toward T4
+      [580, 47, -365],
+      [460, 35, -245],
+      [365, 27, -145],
+
+      // T4 Schlossgold (heavy braking downhill right)
+      [315, 24, -80],
+      [325, 23, -10],
+      [395, 22, 45],
+
+      // T5-T6 Rauch & T7 Würth (high-G sweeping left-handers)
+      [515, 21, 100],
+      [580, 19, 195],
+      [535, 16, 305],
+      [425, 13, 360],
+      [300, 10, 375],
+
+      // T8-T9 Rindt & T10 Red Bull Mobile (fast double right onto straight)
+      [190, 7, 390],
+      [105, 4.5, 415],
+      [30, 1.8, 390],
+      [4, 0.4, 335],
+    ],
+    corners: [
+      { name: 'MAIN STRAIGHT', startProgress: 0.0, endProgress: 0.16 },
+      { name: 'T1 LAUDA KURVE', startProgress: 0.16, endProgress: 0.24 },
+      { name: 'T2 UPHILL DRS', startProgress: 0.24, endProgress: 0.37 },
+      { name: 'T3 REMUS HAIRPIN', startProgress: 0.37, endProgress: 0.47 },
+      { name: 'DOWNHILL DRS', startProgress: 0.47, endProgress: 0.58 },
+      { name: 'T4 SCHLOSSGOLD', startProgress: 0.58, endProgress: 0.67 },
+      { name: 'T6-7 RAUCH / WÜRTH', startProgress: 0.67, endProgress: 0.85 },
+      { name: 'T9-10 RINDT', startProgress: 0.85, endProgress: 0.97 },
+      { name: 'MAIN STRAIGHT', startProgress: 0.97, endProgress: 1.0 },
+    ],
+    drsZones: [
+      { startProgress: 0.01, endProgress: 0.15 },
+      { startProgress: 0.25, endProgress: 0.37 },
+      { startProgress: 0.48, endProgress: 0.57 },
+    ],
+  },
+};
+
+export class Circuit {
+  public readonly def: TrackDefinition;
+  public readonly halfWidth: number;
+  public readonly kerbWidth = 1.3;
+  public readonly runoffHalfWidth: number;
+  public readonly nodes: TrackNode[] = [];
+  public readonly totalLength: number;
+  public readonly brakingBoards: BrakingBoard[] = [];
+  public readonly boundsMin = new THREE.Vector3(Infinity, Infinity, Infinity);
+  public readonly boundsMax = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+
+  private readonly numSamples = 960;
+  // Speed-dependent F1 braking deceleration curve (~92% human-achievable threshold):
+  // aBrake(v) = 21.0 + 0.0032 * v^2  (~48 m/s² / 4.9G at 330 km/h, ~34 m/s² at 230 km/h, ~23 m/s² at 90 km/h)
+  private readonly brakeDecelBase = 21.0;
+  private readonly brakeDecelAeroK = 0.0032;
+
+  constructor(trackId: TrackId = 'monza') {
+    this.def = TRACK_DEFINITIONS[trackId];
+    this.halfWidth = this.def.halfWidth;
+    this.runoffHalfWidth = this.def.runoffHalfWidth;
+
+    const controlVecs = this.def.controlPoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    const curve = new THREE.CatmullRomCurve3(controlVecs, true, 'centripetal', 0.5);
+
+    const pts = curve.getSpacedPoints(this.numSamples);
+    pts.pop();
+
+    const up = new THREE.Vector3(0, 1, 0);
+    let cumDist = 0;
+
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[(i - 1 + pts.length) % pts.length];
+      const curr = pts[i];
+      const next = pts[(i + 1) % pts.length];
+
+      if (i > 0) {
+        cumDist += curr.distanceTo(prev);
+      }
+
+      this.boundsMin.min(curr);
+      this.boundsMax.max(curr);
+
+      const tangent = new THREE.Vector3().subVectors(next, prev).normalize();
+      const rightFlat = new THREE.Vector3().crossVectors(tangent, up).normalize();
+
+      // Signed horizontal curvature (+ = right turn, - = left turn)
+      const v1 = new THREE.Vector3(curr.x - prev.x, 0, curr.z - prev.z);
+      const v2 = new THREE.Vector3(next.x - curr.x, 0, next.z - curr.z);
+      const segLen = Math.max(0.1, (v1.length() + v2.length()) * 0.5);
+      v1.normalize();
+      v2.normalize();
+      const crossY = v1.x * v2.z - v1.z * v2.x;
+      const signedCurv = Math.asin(Math.max(-1, Math.min(1, crossY))) / segLen;
+
+      // Realistic gentle road camber into corners (up to ~3.8°)
+      const bankRad = Math.max(-0.065, Math.min(0.065, -signedCurv * 3.0));
+      const bankQuat = new THREE.Quaternion().setFromAxisAngle(tangent, bankRad);
+      const right = rightFlat.clone().applyQuaternion(bankQuat).normalize();
+      const normal = new THREE.Vector3().crossVectors(right, tangent).normalize();
+
+      const absCurv = Math.abs(signedCurv);
+      const leftKerb = absCurv > 0.0046 && (signedCurv < 0 || absCurv > 0.0085);
+      const rightKerb = absCurv > 0.0046 && (signedCurv > 0 || absCurv > 0.0085);
+
+      this.nodes.push({
+        pos: curr.clone(),
+        tangent,
+        right,
+        normal,
+        bankRad,
+        curvature: signedCurv,
+        dist: cumDist,
+        progress: 0,
+        leftKerb,
+        rightKerb,
+        leftBarrierDist: this.runoffHalfWidth,
+        rightBarrierDist: this.runoffHalfWidth,
+        leftRunoffType: 'grass',
+        rightRunoffType: 'grass',
+        isMonzaEscapeZone: false,
+        leftRunoffWidth: this.runoffHalfWidth,
+        rightRunoffWidth: this.runoffHalfWidth,
+        idealSpeedMs: 92,
+        brakeZoneIntensity: 0,
+        racingLineOffset: 0,
+      });
+    }
+
+    this.totalLength = cumDist + pts[0].distanceTo(pts[pts.length - 1]);
+    for (let i = 0; i < this.nodes.length; i++) {
+      this.nodes[i].progress = this.nodes[i].dist / this.totalLength;
+    }
+
+    this.configureRunoffsAndBarriers();
+    this.dilateKerbs(2);
+    this.computeIdealSpeedProfile();
+    this.buildBrakingBoards();
+  }
+
+  /**
+   * Computes exact braking distance (meters) using the speed-dependent F1 aero braking curve:
+   *   aBrake(v) = 21.0 + 0.0032 * v^2
+   * Exact integral: ∫ (v / (A + B*v^2)) dv = ln((A + B*v0^2) / (A + B*v1^2)) / (2*B)
+   */
+  public computeBrakingDistance(fromSpeedMs: number, toSpeedMs: number): number {
+    const v0 = Math.max(0, fromSpeedMs);
+    const v1 = Math.max(0, toSpeedMs);
+    if (v0 <= v1) return 0;
+    const A = this.brakeDecelBase;
+    const B = this.brakeDecelAeroK;
+    return Math.log((A + B * v0 * v0) / (A + B * v1 * v1)) / (2 * B);
+  }
+
+  /**
+   * Configures authentic per-section barrier distances, open paved escape zones,
+   * and outer gravel traps for Monza and Red Bull Ring, with curvature-safe inner clamping.
+   */
+  private configureRunoffsAndBarriers(): void {
+    const n = this.nodes.length;
+    const isMonza = this.def.id === 'monza';
+
+    for (let i = 0; i < n; i++) {
+      const nd = this.nodes[i];
+      const p = nd.progress;
+
+      let leftDist = isMonza ? 20.0 : 22.0;
+      let rightDist = isMonza ? 20.0 : 22.0;
+      let leftType: RunoffType = 'grass';
+      let rightType: RunoffType = 'grass';
+      let isEscape = false;
+
+      if (isMonza) {
+        if (p < 0.135 || p > 0.975) {
+          // Main Straight: authentic close pit wall on left (15m), grandstand wall on right (22m)
+          leftDist = 15.0;
+          rightDist = 22.0;
+          leftType = 'asphalt';
+          rightType = 'grass';
+        } else if (p >= 0.135 && p <= 0.215) {
+          // T1-2 Variante del Rettifilo: massive wide-open paved asphalt escape zone (55m outside/escape, 32m inside)
+          leftDist = 55.0;
+          rightDist = 32.0;
+          leftType = 'asphalt';
+          rightType = 'asphalt';
+          isEscape = true;
+        } else if (p >= 0.325 && p <= 0.415) {
+          // T4-5 Variante della Roggia: wide 45m open asphalt escape runoff
+          leftDist = 45.0;
+          rightDist = 45.0;
+          leftType = 'asphalt';
+          rightType = 'asphalt';
+          isEscape = true;
+        } else if (p > 0.415 && p <= 0.56) {
+          // T6-7 Curva di Lesmo 1 & 2 (right-handers): authentic outer gravel traps (28m outside on left)
+          leftDist = 28.0;
+          rightDist = 18.0;
+          leftType = 'gravel';
+          rightType = 'grass';
+        } else if (p >= 0.64 && p <= 0.755) {
+          // T8-10 Variante Ascari: wide 42m outer gravel/asphalt runoff
+          leftDist = 42.0;
+          rightDist = 42.0;
+          leftType = 'gravel';
+          rightType = p < 0.675 ? 'gravel' : 'asphalt';
+        } else if (p >= 0.84 && p <= 0.975) {
+          // T11 Curva Alboreto (Parabolica, long right-hander): wide 46m iconic Monza paved asphalt outer runoff
+          leftDist = 46.0;
+          rightDist = 20.0;
+          leftType = 'asphalt';
+          rightType = 'grass';
+        }
+      } else {
+        // Red Bull Ring (Spielberg, Austria)
+        if (p < 0.165 || p > 0.985) {
+          // Main Straight: pit wall on inside right (16m), grandstand on left (22m)
+          leftDist = 22.0;
+          rightDist = 16.0;
+          leftType = 'grass';
+          rightType = 'asphalt';
+        } else if (p >= 0.165 && p <= 0.255) {
+          // T1 Niki Lauda Kurve (right-hander): wide Austrian paved asphalt runoff on outside left
+          leftDist = 44.0;
+          rightDist = 22.0;
+          leftType = 'asphalt';
+          rightType = 'asphalt';
+        } else if (p >= 0.37 && p <= 0.48) {
+          // T3 Remus Hairpin (tight uphill right): huge 48m paved asphalt outer runoff on left
+          leftDist = 48.0;
+          rightDist = 24.0;
+          leftType = 'asphalt';
+          rightType = 'grass';
+        } else if (p >= 0.58 && p <= 0.69) {
+          // T4 Schlossgold (downhill left in spline): wide 44m paved asphalt outer runoff on right
+          leftDist = 24.0;
+          rightDist = 44.0;
+          leftType = 'grass';
+          rightType = 'asphalt';
+        } else if (p > 0.69 && p <= 0.855) {
+          // T6-7 Rauch / Würth: authentic outer gravel traps
+          if (p <= 0.725) {
+            leftDist = 22.0;
+            rightDist = 34.0;
+            leftType = 'grass';
+            rightType = 'gravel';
+          } else {
+            leftDist = 36.0;
+            rightDist = 22.0;
+            leftType = 'gravel';
+            rightType = 'grass';
+          }
+        } else if (p > 0.855 && p <= 0.985) {
+          // T9-10 Rindt (fast double right): wide 42m paved asphalt outer runoff on left
+          leftDist = 42.0;
+          rightDist = 22.0;
+          leftType = 'asphalt';
+          rightType = 'asphalt';
+        }
+      }
+
+      nd.leftBarrierDist = leftDist;
+      nd.rightBarrierDist = rightDist;
+      nd.leftRunoffType = leftType;
+      nd.rightRunoffType = rightType;
+      nd.isMonzaEscapeZone = isEscape;
+    }
+
+    // 1. Smooth section-to-section barrier flares so walls transition organically
+    for (let pass = 0; pass < 10; pass++) {
+      const nextL = new Float32Array(n);
+      const nextR = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = this.nodes[(i - 1 + n) % n];
+        const c = this.nodes[i];
+        const nx = this.nodes[(i + 1) % n];
+        nextL[i] = (p.leftBarrierDist + c.leftBarrierDist * 2 + nx.leftBarrierDist) * 0.25;
+        nextR[i] = (p.rightBarrierDist + c.rightBarrierDist * 2 + nx.rightBarrierDist) * 0.25;
+      }
+      for (let i = 0; i < n; i++) {
+        this.nodes[i].leftBarrierDist = nextL[i];
+        this.nodes[i].rightBarrierDist = nextR[i];
+      }
+    }
+
+    // 2. Curvature-safe inner clamping so inner strips/barriers NEVER self-intersect in tight chicanes/hairpins
+    const minInner = this.halfWidth + 3.0;
+    for (let i = 0; i < n; i++) {
+      const nd = this.nodes[i];
+      const absCurv = Math.abs(nd.curvature);
+      if (absCurv > 0.002) {
+        const safeInner = Math.max(minInner, 0.45 / absCurv);
+        if (nd.curvature > 0.002) {
+          nd.rightBarrierDist = Math.min(nd.rightBarrierDist, safeInner);
+        } else {
+          nd.leftBarrierDist = Math.min(nd.leftBarrierDist, safeInner);
+        }
+      }
+    }
+
+    // 3. Minimum-biased smoothing passes so pinched inner corners blend smoothly without ever exceeding safeInner
+    for (let pass = 0; pass < 4; pass++) {
+      const nextL = new Float32Array(n);
+      const nextR = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = this.nodes[(i - 1 + n) % n];
+        const c = this.nodes[i];
+        const nx = this.nodes[(i + 1) % n];
+        nextL[i] = Math.min(c.leftBarrierDist, (p.leftBarrierDist + c.leftBarrierDist * 2 + nx.leftBarrierDist) * 0.25);
+        nextR[i] = Math.min(c.rightBarrierDist, (p.rightBarrierDist + c.rightBarrierDist * 2 + nx.rightBarrierDist) * 0.25);
+      }
+      for (let i = 0; i < n; i++) {
+        this.nodes[i].leftBarrierDist = nextL[i];
+        this.nodes[i].rightBarrierDist = nextR[i];
+      }
+    }
+
+    // 4. Keep legacy leftRunoffWidth / rightRunoffWidth strictly synced to leftBarrierDist / rightBarrierDist
+    for (let i = 0; i < n; i++) {
+      this.nodes[i].leftRunoffWidth = this.nodes[i].leftBarrierDist;
+      this.nodes[i].rightRunoffWidth = this.nodes[i].rightBarrierDist;
+    }
+  }
+
+  /**
+   * Computes realistic backward-integrated F1 braking & speed profile around the lap
+   * using the speed-dependent aero deceleration curve aBrake(v) = 21.0 + 0.0032 * v^2.
+   * Powers both the 3D green/yellow/red Dynamic Racing Line and Braking Assist!
+   */
+  private computeIdealSpeedProfile(): void {
+    const n = this.nodes.length;
+    const stepLen = this.totalLength / n;
+    const vMax = 94; // ~338 km/h
+    const A = this.brakeDecelBase;
+    const B = this.brakeDecelAeroK;
+    const expFactor = Math.exp(2 * B * stepLen);
+
+    // 1. Cornering speed limit from curvature (higher aero grip at higher speed)
+    const rawLimit = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      // Look across a small window to capture tight chicanes cleanly
+      let maxCurv = 0;
+      for (let k = -2; k <= 2; k++) {
+        maxCurv = Math.max(maxCurv, Math.abs(this.nodes[(i + k + n) % n].curvature));
+      }
+      if (maxCurv < 0.0012) {
+        rawLimit[i] = vMax;
+      } else {
+        // Effective F1 lateral acceleration (~22 m/s^2 low speed up to ~44 m/s^2 with downforce)
+        const vEst = Math.sqrt(28 / maxCurv);
+        const aeroLatG = Math.min(44, 17 + 0.0042 * vEst * vEst);
+        rawLimit[i] = Math.max(17, Math.min(vMax, Math.sqrt(aeroLatG / maxCurv)));
+      }
+    }
+
+    // 2. Exact speed-dependent backward braking pass (2 full laps to wrap seamlessly around start/finish)
+    // Solving computeBrakingDistance(vAllow, vNext) === stepLen:
+    //   (A + B * vAllow^2) = (A + B * vNext^2) * exp(2 * B * stepLen)
+    const ideal = new Float32Array(rawLimit);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = n - 1; i >= 0; i--) {
+        const nextIdx = (i + 1) % n;
+        const vNext = ideal[nextIdx];
+        const vSqAllow = ((A + B * vNext * vNext) * expFactor - A) / B;
+        const vAllow = Math.sqrt(Math.max(0, vSqAllow));
+        if (vAllow < ideal[i]) {
+          ideal[i] = vAllow;
+        }
+      }
+    }
+
+    // 3. Assign idealSpeedMs, exact-synchronized brakeZoneIntensity, and smooth racing-line apex hugging
+    for (let i = 0; i < n; i++) {
+      const nd = this.nodes[i];
+      nd.idealSpeedMs = ideal[i];
+
+      // Required local deceleration right at node i (and 2 nodes ahead for a brief yellow lift warning)
+      const v0 = ideal[i];
+      const v1 = ideal[(i + 1) % n];
+      const v2 = ideal[(i + 2) % n];
+      const v3 = ideal[(i + 3) % n];
+
+      const aAvail = A + B * v0 * v0;
+      const decNow = Math.max(0, (v0 * v0 - v1 * v1) / (2 * stepLen));
+      const decSoon = Math.max(0, (v1 * v1 - v3 * v3) / (4 * stepLen));
+      // Full RED (>= 0.80) right where idealSpeedMs starts braking; brief YELLOW (~0.35) ~12m before
+      const intensityNow = Math.min(1, decNow / (aAvail * 0.72));
+      const intensityWarn = Math.min(0.42, (decSoon / (aAvail * 0.85)) * 0.42);
+      const smallLift = Math.max(0, (v0 - v2) / 14);
+      nd.brakeZoneIntensity = Math.max(0, Math.min(1, Math.max(intensityNow, intensityWarn, smallLift)));
+
+      // Gently pull racing line toward inside apex in corners, outside on entry/exit
+      const curv = nd.curvature;
+      const targetLat = Math.max(-this.halfWidth * 0.58, Math.min(this.halfWidth * 0.58, curv * 320));
+      nd.racingLineOffset = targetLat;
+    }
+
+    // Smooth racing line lateral offset so the ribbon flows like real rubber
+    for (let pass = 0; pass < 6; pass++) {
+      const sm = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        sm[i] =
+          (this.nodes[(i - 2 + n) % n].racingLineOffset +
+            this.nodes[(i - 1 + n) % n].racingLineOffset * 2 +
+            this.nodes[i].racingLineOffset * 3 +
+            this.nodes[(i + 1) % n].racingLineOffset * 2 +
+            this.nodes[(i + 2) % n].racingLineOffset) /
+          9;
+      }
+      for (let i = 0; i < n; i++) {
+        this.nodes[i].racingLineOffset = sm[i];
+      }
+    }
+  }
+
+  private dilateKerbs(radius: number): void {
+    const n = this.nodes.length;
+    const origL = this.nodes.map((nd) => nd.leftKerb);
+    const origR = this.nodes.map((nd) => nd.rightKerb);
+    for (let i = 0; i < n; i++) {
+      let l = false;
+      let r = false;
+      for (let k = -radius; k <= radius; k++) {
+        const idx = (i + k + n) % n;
+        if (origL[idx]) l = true;
+        if (origR[idx]) r = true;
+      }
+      this.nodes[i].leftKerb = l;
+      this.nodes[i].rightKerb = r;
+    }
+  }
+
+  private buildBrakingBoards(): void {
+    const n = this.nodes.length;
+    const stepLen = this.totalLength / n;
+    let lastBoardIdx = -60;
+
+    for (let i = 0; i < n; i++) {
+      const currC = Math.abs(this.nodes[i].curvature);
+      const prevC = Math.abs(this.nodes[(i - 10 + n) % n].curvature);
+      if (currC > 0.0082 && prevC < 0.0032 && i - lastBoardIdx > 55) {
+        lastBoardIdx = i;
+        const side: 1 | -1 = this.nodes[i].curvature > 0 ? -1 : 1;
+        const distances: Array<150 | 100 | 50> = [150, 100, 50];
+        for (const d of distances) {
+          const offsetNodes = Math.round(d / stepLen);
+          const bIdx = (i - offsetNodes + n) % n;
+          const nd = this.nodes[bIdx];
+          const boardPos = nd.pos
+            .clone()
+            .addScaledVector(nd.right, side * (this.halfWidth + 2.8));
+          boardPos.y += 1.05;
+          this.brakingBoards.push({
+            pos: boardPos,
+            tangent: nd.tangent.clone(),
+            right: nd.right.clone(),
+            distanceMeters: d,
+            side,
+          });
+        }
+      }
+    }
+  }
+
+  public getStartTransform(): { pos: THREE.Vector3; yaw: number } {
+    const nd = this.nodes[10];
+    const yaw = Math.atan2(-nd.tangent.x, -nd.tangent.z);
+    return {
+      pos: nd.pos.clone(),
+      yaw,
+    };
+  }
+
+  private getCornerName(progress: number): string {
+    for (const c of this.def.corners) {
+      if (progress >= c.startProgress && progress <= c.endProgress) {
+        return c.name;
+      }
+    }
+    return this.def.name;
+  }
+
+  private isProgressInDrs(progress: number): boolean {
+    for (const z of this.def.drsZones) {
+      if (progress >= z.startProgress && progress <= z.endProgress) return true;
+    }
+    return false;
+  }
+
+  public samplePoint(x: number, z: number, hintIndex = -1): TrackSample {
+    const n = this.nodes.length;
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+
+    if (hintIndex >= 0 && hintIndex < n) {
+      const windowRadius = 34;
+      for (let offset = -windowRadius; offset <= windowRadius; offset++) {
+        const idx = (hintIndex + offset + n) % n;
+        const p = this.nodes[idx].pos;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = idx;
+        }
+      }
+    }
+
+    if (bestDistSq > 4500) {
+      bestDistSq = Infinity;
+      for (let i = 0; i < n; i++) {
+        const p = this.nodes[i].pos;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+    }
+
+    const nd = this.nodes[bestIdx];
+    const nextNd = this.nodes[(bestIdx + 1) % n];
+    const prevNd = this.nodes[(bestIdx - 1 + n) % n];
+
+    const dx = x - nd.pos.x;
+    const dz = z - nd.pos.z;
+    const along = dx * nd.tangent.x + dz * nd.tangent.z;
+
+    let a = nd;
+    let b = nextNd;
+    let t = 0;
+
+    if (along >= 0) {
+      const segLen = Math.max(0.01, nd.pos.distanceTo(nextNd.pos));
+      t = Math.min(1, along / segLen);
+    } else {
+      a = prevNd;
+      b = nd;
+      const segLen = Math.max(0.01, prevNd.pos.distanceTo(nd.pos));
+      t = Math.max(0, 1 + along / segLen);
+    }
+
+    const center = new THREE.Vector3().lerpVectors(a.pos, b.pos, t);
+    const tangent = new THREE.Vector3().lerpVectors(a.tangent, b.tangent, t).normalize();
+    const right = new THREE.Vector3().lerpVectors(a.right, b.right, t).normalize();
+    const normal = new THREE.Vector3().lerpVectors(a.normal, b.normal, t).normalize();
+
+    const relX = x - center.x;
+    const relZ = z - center.z;
+    const lateralOffset = relX * right.x + relZ * right.z;
+
+    const clampedLatForBank = Math.max(-this.halfWidth - 2.5, Math.min(this.halfWidth + 2.5, lateralOffset));
+    const height = center.y + clampedLatForBank * right.y;
+
+    const absLat = Math.abs(lateralOffset);
+    const hasKerbOnSide = lateralOffset > 0 ? nd.rightKerb : nd.leftKerb;
+    const localBarrierLimit =
+      lateralOffset > 0
+        ? a.rightBarrierDist + (b.rightBarrierDist - a.rightBarrierDist) * t
+        : a.leftBarrierDist + (b.leftBarrierDist - a.leftBarrierDist) * t;
+    const sideRunoffType = lateralOffset > 0 ? nd.rightRunoffType : nd.leftRunoffType;
+
+    let surface: SurfaceType = 'asphalt';
+    let frictionMul = 1.0;
+    let rollingDragMul = 1.0;
+    let onKerb = false;
+
+    if (absLat <= this.halfWidth) {
+      surface = 'asphalt';
+      frictionMul = 1.0;
+    } else if (hasKerbOnSide && absLat <= this.halfWidth + this.kerbWidth) {
+      surface = 'kerb';
+      frictionMul = 0.88;
+      rollingDragMul = 1.28;
+      onKerb = true;
+    } else if (absLat <= this.halfWidth + 2.2) {
+      surface = 'asphalt';
+      frictionMul = 0.91;
+      rollingDragMul = 1.12;
+    } else {
+      surface = 'offtrack';
+      if (sideRunoffType === 'asphalt') {
+        // Paved asphalt escape runoff: realistic high-grip tarmac instead of grass bogging
+        frictionMul = 0.9;
+        rollingDragMul = 1.15;
+      } else if (sideRunoffType === 'gravel') {
+        // Deep FIA gravel trap: heavy deceleration and low lateral grip
+        frictionMul = 0.42;
+        rollingDragMul = 5.2;
+      } else {
+        // Grass verge
+        frictionMul = 0.48;
+        rollingDragMul = 3.8;
+      }
+    }
+
+    let wallPenetration = 0;
+    let wallPushDirX = 0;
+    let wallPushDirZ = 0;
+    if (absLat > localBarrierLimit) {
+      wallPenetration = absLat - localBarrierLimit;
+      const sign = lateralOffset > 0 ? -1 : 1;
+      wallPushDirX = right.x * sign;
+      wallPushDirZ = right.z * sign;
+    }
+
+    const progress = (a.progress + (b.progress < a.progress ? 1 - a.progress : b.progress - a.progress) * t) % 1;
+    const sector: 1 | 2 | 3 = progress < 0.333 ? 1 : progress < 0.666 ? 2 : 3;
+
+    return {
+      index: bestIdx,
+      progress,
+      lateralOffset,
+      height,
+      tangent,
+      right,
+      normal,
+      center,
+      surface,
+      frictionMul,
+      rollingDragMul,
+      onKerb,
+      wallPenetration,
+      wallPushDirX,
+      wallPushDirZ,
+      sector,
+      inDrsZone: this.isProgressInDrs(progress),
+      cornerName: this.getCornerName(progress),
+    };
+  }
+}

@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="APEX 180" />
+    <meta name="theme-color" content="#08090d" />
+    <link rel="manifest" href="/manifest.json" />
+    <title>APEX 180 — F1 Gyro Sim</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Always-landscape UI stage -->
+      <div id="landscape-stage">
+        <!-- Invisible upper-side thumb shift paddle zones -->
+        <div id="paddle-left" class="paddle-zone" aria-label="Downshift"></div>
+        <div id="paddle-right" class="paddle-zone" aria-label="Upshift"></div>
+
+        <!-- Optional Analog Thumb Slider Pedals (only visible in THUMB mode) -->
+        <div id="touch-pedals" class="touch-pedals hidden">
+          <div id="btn-pedal-brake" class="pedal-pad brake-pad" role="slider" aria-label="Brake">
+            <div id="pad-brake-fill" class="pad-fill brake-fill"></div>
+            <span class="pad-label">BRK</span>
+          </div>
+          <div id="btn-pedal-gas" class="pedal-pad gas-pad" role="slider" aria-label="Throttle">
+            <div id="pad-gas-fill" class="pad-fill gas-fill"></div>
+            <span class="pad-label">GAS</span>
+          </div>
+        </div>
+
+        <!-- Ultra-Sleek Non-Invasive Broadcast HUD -->
+        <div id="hud-root" class="hud-hidden">
+          <div class="hud-top">
+            <!-- Featherweight frameless timing strip -->
+            <div class="timing-minimal">
+              <div class="timing-accent"></div>
+              <div class="timing-body">
+                <div class="track-tag">
+                  <span id="hud-track-name">MONZA</span>
+                  <span class="dot">/</span>
+                  <span id="hud-corner">MAIN STRAIGHT</span>
+                </div>
+                <div class="lap-line mono">
+                  <span class="lap-badge">L<span id="hud-lap">1</span></span>
+                  <span id="hud-laptime">0:00.00</span>
+                  <span id="hud-best-wrap" class="best-wrap hidden">
+                    PB <span id="hud-best">--:--.--</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Whisper-quiet frosted icon controls (3 tiny 32px icons instead of 6 text boxes) -->
+            <div class="hud-actions">
+              <button id="btn-recal" class="icon-circle" title="Zero Neutral" aria-label="Zero Neutral">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <circle cx="12" cy="12" r="6" />
+                  <line x1="12" y1="2" x2="12" y2="6" />
+                  <line x1="12" y1="18" x2="12" y2="22" />
+                  <line x1="2" y1="12" x2="6" y2="12" />
+                  <line x1="18" y1="12" x2="22" y2="12" />
+                </svg>
+              </button>
+              <button id="btn-cam" class="icon-circle" title="Switch Camera" aria-label="Switch Camera">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M23 7l-7 5 7 5V7z" />
+                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                </svg>
+              </button>
+              <button id="btn-fullscreen" class="icon-circle" title="Clean / Fullscreen" aria-label="Clean View">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 3 21 3 21 9" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+              </button>
+              <button id="btn-settings" class="icon-circle" title="Menu & Tuning" aria-label="Menu">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="4" y1="7" x2="20" y2="7" />
+                  <line x1="4" y1="12" x2="20" y2="12" />
+                  <line x1="4" y1="17" x2="20" y2="17" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Compact bottom micro-telemetry strip hugged tightly to lower edge -->
+          <div class="hud-bottom-minimal">
+            <div id="hud-status-pill" class="status-pill hidden">DRS</div>
+            <div class="telemetry-dock">
+              <div class="micro-speed-row mono">
+                <span id="hud-speed">0</span>
+                <span class="micro-unit">KM/H</span>
+                <span class="micro-divider"></span>
+                <span id="hud-gear" class="micro-gear">1</span>
+              </div>
+              <div class="rpm-hairline">
+                <div id="bar-rpm" class="rpm-fill"></div>
+              </div>
+              <div class="hairline-pedals">
+                <div class="hairline-track left">
+                  <div id="bar-brake" class="hairline-fill brake"></div>
+                </div>
+                <div class="hairline-sep"></div>
+                <div class="hairline-track right">
+                  <div id="bar-throttle" class="hairline-fill throttle"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Shift flash feedback (invisible until tapped) -->
+          <div id="paddle-flash-l" class="paddle-flash left">−</div>
+          <div id="paddle-flash-r" class="paddle-flash right">+</div>
+
+          <div id="hud-toast" class="hud-toast"></div>
+        </div>
+
+        <!-- Sleek Motorsport Launch Overlay -->
+        <div id="start-overlay">
+          <div class="start-card">
+            <div class="start-accent-bar"></div>
+            <div class="start-grid">
+              <div class="start-left">
+                <div class="brand-tag">F1 TELEMETRY · 240HZ SIM</div>
+                <h1>APEX<span>180</span></h1>
+                <p class="subtitle">
+                  Relaxed grip = <strong>Full Gas</strong> · Tilt back to feather &amp; <strong>Brake</strong> · Turn ±45° for full ±180° F1 wheel lock.
+                </p>
+
+                <div class="track-picker">
+                  <button class="track-btn active" data-track="monza">
+                    <span class="track-flag it"></span>
+                    <div>
+                      <strong>MONZA</strong>
+                      <span>Italy · 5.59 km</span>
+                    </div>
+                  </button>
+                  <button class="track-btn" data-track="redbullring">
+                    <span class="track-flag at"></span>
+                    <div>
+                      <strong>RED BULL RING</strong>
+                      <span>Austria · 65m Climb</span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div class="start-right">
+                <div class="seg-row">
+                  <span class="seg-label">VIEW</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-cam-mode="tcam">T-CAM</button>
+                    <button class="seg-btn" data-cam-mode="cockpit">COCKPIT</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">PEDALS</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-pedal-mode="brake-tilt">BRAKE TILT</button>
+                    <button class="seg-btn" data-pedal-mode="two-way">2-WAY</button>
+                    <button class="seg-btn" data-pedal-mode="sliders">THUMB</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">ASSISTS</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-assist-preset="rookie">ROOKIE</button>
+                    <button class="seg-btn" data-assist-preset="sport">SPORT</button>
+                    <button class="seg-btn" data-assist-preset="sim">SIM</button>
+                  </div>
+                </div>
+
+                <button id="btn-start-gyro" class="primary-btn">
+                  <span>LAUNCH SESSION</span>
+                </button>
+
+                <div class="start-sub-actions">
+                  <button id="btn-start-flip" class="ghost-btn">Flip Side</button>
+                  <button id="btn-start-full" class="ghost-btn">Fullscreen</button>
+                  <button id="btn-start-desktop" class="ghost-btn">Desktop</button>
+                </div>
+
+                <div id="sensor-status" class="sensor-status">
+                  Hold horizontally · Audio unlocks on launch
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sleek Glassmorphic Pause / Tuning Sheet -->
+        <div id="settings-drawer" class="drawer-hidden">
+          <div class="drawer-card">
+            <div class="drawer-header">
+              <div class="drawer-title-wrap">
+                <span class="drawer-dot"></span>
+                <h2>PIT WALL · SETUP &amp; CONTROLS</h2>
+              </div>
+              <div class="drawer-quick">
+                <button id="btn-flip" class="ghost-btn compact">Flip</button>
+                <button id="btn-reset" class="ghost-btn compact">Reset Car</button>
+                <button id="btn-close-settings" class="primary-mini">RESUME</button>
+              </div>
+            </div>
+
+            <div class="drawer-columns">
+              <div class="drawer-col">
+                <div class="seg-row">
+                  <span class="seg-label">VIEW</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-cam-mode="tcam">T-CAM</button>
+                    <button class="seg-btn" data-cam-mode="cockpit">COCKPIT</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">PEDALS</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-pedal-mode="brake-tilt">BRAKE TILT</button>
+                    <button class="seg-btn" data-pedal-mode="two-way">2-WAY</button>
+                    <button class="seg-btn" data-pedal-mode="sliders">THUMB</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">BRAKE ASSIST</span>
+                  <div class="seg-group">
+                    <button class="seg-btn" data-brake-assist="off">OFF</button>
+                    <button class="seg-btn active" data-brake-assist="low">LOW</button>
+                    <button class="seg-btn" data-brake-assist="high">HIGH</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">TRACTION</span>
+                  <div class="seg-group">
+                    <button class="seg-btn" data-tc="off">OFF</button>
+                    <button class="seg-btn" data-tc="med">MED</button>
+                    <button class="seg-btn active" data-tc="full">FULL</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <label>Steer Lock <span id="val-lock" class="mono">45° → 180°</span></label>
+                  <input type="range" id="rng-lock" min="25" max="90" step="5" value="45" />
+                </div>
+
+                <div class="setting-row">
+                  <label>Tilt Range <span id="val-pitch" class="mono">18°</span></label>
+                  <input type="range" id="rng-pitch" min="10" max="30" step="1" value="18" />
+                </div>
+              </div>
+
+              <div class="drawer-col">
+                <div class="track-picker compact">
+                  <button class="track-btn active" data-track="monza">
+                    <span class="track-flag it"></span>
+                    <strong>MONZA</strong>
+                  </button>
+                  <button class="track-btn" data-track="redbullring">
+                    <span class="track-flag at"></span>
+                    <strong>RED BULL RING</strong>
+                  </button>
+                </div>
+
+                <div class="setting-checks">
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-steer-assist" checked />
+                    <span>Steer Assist</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-racing-line" checked />
+                    <span>Racing Line</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-abs" checked />
+                    <span>ABS</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-auto-shift" checked />
+                    <span>Auto Shift</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-horizon-lock" checked />
+                    <span>Horizon Lock</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-invert-pedals" />
+                    <span>Invert Tilt</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-halo" checked />
+                    <span>Halo</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-audio" checked />
+                    <span>Sound</span>
+                  </label>
+                </div>
+
+                <div class="drawer-footer">
+                  <button class="preset-btn" data-assist-preset="rookie">ROOKIE</button>
+                  <button class="preset-btn" data-assist-preset="sim">PURE SIM</button>
+                  <button id="btn-recal-drawer" class="preset-btn accent">ZERO GYRO</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

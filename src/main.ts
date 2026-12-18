@@ -1,0 +1,852 @@
+import * as THREE from 'three';
+import './style.css';
+import { GyroController } from './controls/GyroController';
+import { Circuit, TrackId } from './sim/Circuit';
+import { BrakingAssistLevel, F1Physics, TcLevel } from './sim/F1Physics';
+import { F1Audio } from './sim/F1Audio';
+import { buildCircuitScene, BuiltTrackScene } from './render/TrackBuilder';
+import { CameraMode, F1Cockpit } from './render/F1Cockpit';
+
+type PedalMode = 'brake-tilt' | 'two-way' | 'sliders';
+type AssistPreset = 'rookie' | 'sport' | 'sim';
+
+// Declare top-level runtime state BEFORE any setup helpers reference it (prevents ES Module TDZ ReferenceError!)
+let running = false;
+
+// Surface any unexpected runtime error cleanly on mobile/iPad instead of failing silently to a black screen
+window.addEventListener('error', (ev) => {
+  const statusEl = document.getElementById('sensor-status');
+  if (statusEl) statusEl.textContent = `Runtime error: ${ev.message}`;
+});
+
+// --- Core Renderer & Scene ---
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.14;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7eb4e6);
+scene.fog = new THREE.FogExp2(0xa5cce9, 0.00042);
+
+// Rich sunlit sky dome with soft afternoon clouds & sun halo
+const skyCanvas = document.createElement('canvas');
+skyCanvas.width = 512;
+skyCanvas.height = 256;
+const skyCtx = skyCanvas.getContext('2d')!;
+const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 256);
+skyGrad.addColorStop(0.0, '#123e84');
+skyGrad.addColorStop(0.32, '#3d7fc6');
+skyGrad.addColorStop(0.47, '#89bee8');
+skyGrad.addColorStop(0.515, '#e8f1fa');
+skyGrad.addColorStop(0.54, '#6e846e');
+skyGrad.addColorStop(1.0, '#273828');
+skyCtx.fillStyle = skyGrad;
+skyCtx.fillRect(0, 0, 512, 256);
+
+// Soft warm sun glow in sky
+const sunGlow = skyCtx.createRadialGradient(145, 76, 4, 145, 76, 68);
+sunGlow.addColorStop(0.0, 'rgba(255, 252, 232, 0.95)');
+sunGlow.addColorStop(0.25, 'rgba(255, 238, 195, 0.45)');
+sunGlow.addColorStop(1.0, 'rgba(255, 238, 195, 0)');
+skyCtx.fillStyle = sunGlow;
+skyCtx.fillRect(60, 0, 170, 150);
+
+// Stylized high-altitude cirrus/cumulus cloud streaks
+for (let c = 0; c < 34; c++) {
+  const cx = (c * 97) % 512;
+  const cy = 62 + ((c * 31) % 52);
+  const rx = 24 + ((c * 17) % 44);
+  const ry = 4 + ((c * 7) % 9);
+  const cg = skyCtx.createRadialGradient(cx, cy, 2, cx, cy, rx);
+  cg.addColorStop(0.0, 'rgba(255, 255, 255, 0.45)');
+  cg.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+  skyCtx.save();
+  skyCtx.translate(cx, cy);
+  skyCtx.scale(1, ry / rx);
+  skyCtx.fillStyle = cg;
+  skyCtx.beginPath();
+  skyCtx.arc(0, 0, rx, 0, Math.PI * 2);
+  skyCtx.fill();
+  skyCtx.restore();
+}
+
+const skyTex = new THREE.CanvasTexture(skyCanvas);
+skyTex.colorSpace = THREE.SRGBColorSpace;
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(2200, 32, 20),
+  new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
+);
+scene.add(skyDome);
+
+// Procedural Sky IBL Environment Map (makes metallic red F1 paint, carbon & helmet visor reflect the sky!)
+try {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.add(
+    new THREE.Mesh(
+      new THREE.SphereGeometry(50, 20, 12),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide })
+    )
+  );
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+  pmrem.dispose();
+} catch {
+  // Safe fallback if PMREM unsupported
+}
+
+const hemiLight = new THREE.HemisphereLight(0xe4f2ff, 0x3b523b, 1.05);
+scene.add(hemiLight);
+
+// Car-following directional sun casting crisp soft F1 ground shadows!
+const sunLight = new THREE.DirectionalLight(0xfff5e0, 2.35);
+sunLight.position.set(18, 28, 12);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 1024;
+sunLight.shadow.mapSize.height = 1024;
+sunLight.shadow.camera.near = 2;
+sunLight.shadow.camera.far = 75;
+sunLight.shadow.camera.left = -9;
+sunLight.shadow.camera.right = 9;
+sunLight.shadow.camera.top = 9;
+sunLight.shadow.camera.bottom = -9;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+scene.add(sunLight.target);
+
+// --- Circuit & Simulation Modules ---
+let activeTrackId: TrackId = 'monza';
+let circuit = new Circuit(activeTrackId);
+let builtTrack: BuiltTrackScene = buildCircuitScene(circuit);
+scene.add(builtTrack.group);
+
+const physics = new F1Physics(circuit);
+const cockpit = new F1Cockpit();
+scene.add(cockpit.root);
+scene.add(cockpit.smokeGroup);
+
+const gyro = new GyroController();
+const audio = new F1Audio();
+
+// Camera Rig: Default = F1 25 TV Pod (T-Cam above airbox); Switchable to Cockpit (invisible center Halo!)
+let cameraMode: CameraMode = 'tcam';
+const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.16, 2600);
+const cameraRig = new THREE.Group();
+cameraRig.position.set(0, 1.46, 0.28);
+cameraRig.add(camera);
+cockpit.root.add(cameraRig);
+let baseCameraFov = 56;
+
+let headX = 0;
+let headY = 0;
+let headZ = 0;
+let headLookYaw = 0;
+
+// --- DOM Elements ---
+const landscapeStage = document.getElementById('landscape-stage')!;
+const startOverlay = document.getElementById('start-overlay')!;
+const hudRoot = document.getElementById('hud-root')!;
+const touchPedalsEl = document.getElementById('touch-pedals')!;
+const btnPedalBrake = document.getElementById('btn-pedal-brake')!;
+const btnPedalGas = document.getElementById('btn-pedal-gas')!;
+const padBrakeFill = document.getElementById('pad-brake-fill') as HTMLDivElement;
+const padGasFill = document.getElementById('pad-gas-fill') as HTMLDivElement;
+const sensorStatus = document.getElementById('sensor-status')!;
+const hudToast = document.getElementById('hud-toast')!;
+const settingsDrawer = document.getElementById('settings-drawer')!;
+
+const elTrackName = document.getElementById('hud-track-name')!;
+const elCorner = document.getElementById('hud-corner')!;
+const elLap = document.getElementById('hud-lap')!;
+const elLapTime = document.getElementById('hud-laptime')!;
+const elBestWrap = document.getElementById('hud-best-wrap')!;
+const elBest = document.getElementById('hud-best')!;
+const elStatusPill = document.getElementById('hud-status-pill')!;
+const elSpeed = document.getElementById('hud-speed')!;
+const elGear = document.getElementById('hud-gear')!;
+const elBarRpm = document.getElementById('bar-rpm') as HTMLDivElement;
+const elBarBrake = document.getElementById('bar-brake') as HTMLDivElement;
+const elBarThrottle = document.getElementById('bar-throttle') as HTMLDivElement;
+const btnCam = document.getElementById('btn-cam')!;
+
+const paddleLeft = document.getElementById('paddle-left')!;
+const paddleRight = document.getElementById('paddle-right')!;
+const paddleFlashL = document.getElementById('paddle-flash-l')!;
+const paddleFlashR = document.getElementById('paddle-flash-r')!;
+
+let toastTimeout: number | undefined;
+function showToast(msg: string): void {
+  hudToast.textContent = msg;
+  hudToast.classList.add('visible');
+  if (toastTimeout) window.clearTimeout(toastTimeout);
+  toastTimeout = window.setTimeout(() => hudToast.classList.remove('visible'), 1900);
+}
+
+// --- Pedal Modes (Brake-Tilt [Relaxed=Gas] | 2-Way Tilt | Analog Thumb Sliders) ---
+let pedalMode: PedalMode = 'brake-tilt';
+let launchRampTimer = 0;
+const brakePointerLevels = new Map<number, number>();
+const gasPointerLevels = new Map<number, number>();
+let touchBrakeSmoothed = 0;
+let touchGasSmoothed = 0;
+
+function syncTouchPedalVisibility(): void {
+  const showSliders = running && pedalMode === 'sliders';
+  touchPedalsEl.classList.toggle('hidden', !showSliders);
+  btnPedalGas.classList.remove('hidden');
+}
+
+function setPedalMode(mode: PedalMode): void {
+  pedalMode = mode;
+  gyro.settings.tiltStyle = mode === 'two-way' ? 'two-way' : 'brake-tilt';
+  document.querySelectorAll<HTMLButtonElement>('[data-pedal-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.pedalMode === mode);
+  });
+  syncTouchPedalVisibility();
+  if (running) {
+    showToast(
+      mode === 'brake-tilt'
+        ? 'RELAXED = FULL GAS · TILT BACK = FEATHER → BRAKE'
+        : mode === 'two-way'
+          ? '2-WAY TILT: FORWARD = GAS · BACK = BRAKE'
+          : 'THUMB SLIDERS: SLIDE UP/DOWN FOR ANALOG GAS & BRAKE'
+    );
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-pedal-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.pedalMode as PedalMode;
+    if (mode === 'brake-tilt' || mode === 'two-way' || mode === 'sliders') setPedalMode(mode);
+  });
+});
+
+function computePadAnalogLevel(el: HTMLElement, e: PointerEvent): number {
+  const rect = el.getBoundingClientRect();
+  let frac = 1.0;
+  if (appliedHudAngle === 90 && rect.width > 1) {
+    frac = (e.clientX - rect.left) / rect.width;
+  } else if (appliedHudAngle === -90 && rect.width > 1) {
+    frac = (rect.right - e.clientX) / rect.width;
+  } else if (rect.height > 1) {
+    frac = (rect.bottom - e.clientY) / rect.height;
+  }
+  // Upper 30% of pad = clean 100% full press; sliding down smoothly modulates 20% -> 100%!
+  const clamped = Math.max(0, Math.min(1, frac));
+  return Math.max(0.2, Math.min(1.0, 0.2 + (clamped / 0.72) * 0.8));
+}
+
+function bindPedalSlider(el: HTMLElement, mapRef: Map<number, number>): void {
+  const down = (e: PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    audio.ensureResumed();
+    mapRef.set(e.pointerId, computePadAnalogLevel(el, e));
+    el.classList.add('pressed');
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore on browsers without capture
+    }
+  };
+  const move = (e: PointerEvent) => {
+    if (!mapRef.has(e.pointerId)) return;
+    e.preventDefault();
+    mapRef.set(e.pointerId, computePadAnalogLevel(el, e));
+  };
+  const up = (e: PointerEvent) => {
+    mapRef.delete(e.pointerId);
+    if (mapRef.size === 0) el.classList.remove('pressed');
+  };
+  el.addEventListener('pointerdown', down);
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('lostpointercapture', up);
+}
+
+bindPedalSlider(btnPedalBrake, brakePointerLevels);
+bindPedalSlider(btnPedalGas, gasPointerLevels);
+
+// Re-resume iOS AudioContext on any tap during play
+window.addEventListener(
+  'pointerdown',
+  () => {
+    if (running) audio.ensureResumed();
+  },
+  { passive: true }
+);
+
+// --- Always-Landscape Stage & Camera Projection ---
+let appliedHudAngle = 999;
+let appliedW = 0;
+let appliedH = 0;
+function applyLandscapeLayout(angleDeg: number): void {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (angleDeg === appliedHudAngle && w === appliedW && h === appliedH) return;
+
+  appliedHudAngle = angleDeg;
+  appliedW = w;
+  appliedH = h;
+  const isRotated90 = Math.abs(angleDeg) === 90;
+  landscapeStage.style.width = isRotated90 ? `${h}px` : `${w}px`;
+  landscapeStage.style.height = isRotated90 ? `${w}px` : `${h}px`;
+  landscapeStage.style.transform = `translate(-50%, -50%) rotate(${angleDeg}deg)`;
+}
+
+function updateCameraProjection(): void {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  const aspect = w / Math.max(1, h);
+  camera.aspect = aspect;
+
+  if (aspect >= 1) {
+    // Native landscape (iPad 4:3, iPhone unlocked, Desktop)
+    const targetHFovRad = (88 * Math.PI) / 180;
+    const vFovFromH = 2 * Math.atan(Math.tan(targetHFovRad * 0.5) / aspect);
+    baseCameraFov = Math.max(54, Math.min(68, (vFovFromH * 180) / Math.PI));
+  } else {
+    // Portrait-locked phone held sideways
+    const targetShortFovRad = (55 * Math.PI) / 180;
+    const vFovRad = 2 * Math.atan(Math.tan(targetShortFovRad * 0.5) / aspect);
+    baseCameraFov = (vFovRad * 180) / Math.PI;
+  }
+  camera.fov = baseCameraFov;
+  camera.updateProjectionMatrix();
+
+  applyLandscapeLayout(gyro.getForcedLandscapeHudAngleDeg());
+}
+
+function setCameraMode(mode: CameraMode): void {
+  cameraMode = mode;
+  cockpit.setCameraMode(mode);
+  btnCam.title = mode === 'tcam' ? 'Camera: T-Cam (tap for Cockpit)' : 'Camera: Cockpit (tap for T-Cam)';
+  document.querySelectorAll<HTMLButtonElement>('[data-cam-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.camMode === mode);
+  });
+  if (running) {
+    showToast(mode === 'tcam' ? 'T-CAM (F1 25)' : 'COCKPIT · CENTER HALO HIDDEN');
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-cam-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const m = btn.dataset.camMode as CameraMode;
+    if (m === 'tcam' || m === 'cockpit') setCameraMode(m);
+  });
+});
+
+btnCam.addEventListener('click', () => {
+  setCameraMode(cameraMode === 'tcam' ? 'cockpit' : 'tcam');
+});
+
+updateCameraProjection();
+window.addEventListener('resize', updateCameraProjection);
+window.addEventListener('orientationchange', () => setTimeout(updateCameraProjection, 80));
+
+// --- Lap Timing & Track Switching ---
+let lapNumber = 1;
+let lapTimeSec = 0;
+let bestLapSec: number | null = null;
+let prevProgress = 0;
+let passedHalfway = false;
+
+function formatLapTime(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const rem = sec - mins * 60;
+  const whole = Math.floor(rem);
+  const hundredths = Math.floor((rem - whole) * 100);
+  return `${mins}:${String(whole).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
+}
+
+function switchTrack(trackId: TrackId): void {
+  if (trackId === activeTrackId) return;
+  activeTrackId = trackId;
+
+  scene.remove(builtTrack.group);
+  builtTrack.group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+      else obj.material.dispose();
+    }
+  });
+
+  circuit = new Circuit(trackId);
+  builtTrack = buildCircuitScene(circuit);
+  builtTrack.racingLineMesh.visible = setRacingLine.checked;
+  scene.add(builtTrack.group);
+  physics.setCircuit(circuit);
+
+  lapNumber = 1;
+  lapTimeSec = 0;
+  bestLapSec = null;
+  passedHalfway = false;
+  prevProgress = 0;
+  elBestWrap.classList.add('hidden');
+  elTrackName.textContent = circuit.def.name;
+
+  document.querySelectorAll<HTMLButtonElement>('.track-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.track === trackId);
+  });
+
+  showToast(`LOADED ${circuit.def.name} (${circuit.def.country})`);
+}
+
+document.querySelectorAll<HTMLButtonElement>('.track-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.track as TrackId;
+    if (id === 'monza' || id === 'redbullring') {
+      switchTrack(id);
+    }
+  });
+});
+
+// --- Fullscreen & Immersive Toggle ---
+let immersiveMode = false;
+async function toggleFullscreen(): Promise<void> {
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element;
+    webkitExitFullscreen?: () => Promise<void>;
+  };
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void>;
+  };
+
+  const isNativeFull = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+  let nativeWorked = false;
+
+  try {
+    if (isNativeFull) {
+      if (doc.exitFullscreen) await doc.exitFullscreen();
+      else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      nativeWorked = true;
+      immersiveMode = false;
+    } else if (el.requestFullscreen) {
+      await el.requestFullscreen();
+      nativeWorked = true;
+      immersiveMode = true;
+    } else if (el.webkitRequestFullscreen) {
+      await el.webkitRequestFullscreen();
+      nativeWorked = true;
+      immersiveMode = true;
+    }
+  } catch {
+    nativeWorked = false;
+  }
+
+  if (!nativeWorked) {
+    immersiveMode = !immersiveMode;
+    if (running) {
+      showToast(
+        immersiveMode
+          ? 'CLEAN VIEW · Share → Add to Home Screen for edge-to-edge'
+          : 'HUD RESTORED'
+      );
+    } else {
+      sensorStatus.textContent = 'iPhone Safari: tap Share → Add to Home Screen for edge-to-edge';
+    }
+  }
+
+  hudRoot.classList.toggle('immersive', immersiveMode);
+  document.getElementById('btn-fullscreen')!.title = immersiveMode ? 'Exit Clean View' : 'Clean / Fullscreen';
+}
+
+function flipLandscape(): void {
+  const next = gyro.toggleLandscapeSide();
+  applyLandscapeLayout(gyro.getForcedLandscapeHudAngleDeg());
+  if (running) {
+    showToast(`LANDSCAPE FLIPPED (${next === 'left' ? 'NOTCH LEFT' : 'NOTCH RIGHT'})`);
+  } else {
+    sensorStatus.textContent = `Landscape orientation: ${next === 'left' ? 'Notch Left' : 'Notch Right'}`;
+  }
+}
+
+// --- Shift Paddles ---
+function flashPaddle(el: HTMLElement): void {
+  el.classList.add('active');
+  window.setTimeout(() => el.classList.remove('active'), 140);
+}
+
+function triggerShiftDown(): void {
+  if (!running) return;
+  physics.shiftDown();
+  flashPaddle(paddleFlashL);
+}
+
+function triggerShiftUp(): void {
+  if (!running) return;
+  physics.shiftUp();
+  flashPaddle(paddleFlashR);
+}
+
+paddleLeft.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  audio.ensureResumed();
+  triggerShiftDown();
+});
+paddleRight.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  audio.ensureResumed();
+  triggerShiftUp();
+});
+
+elStatusPill.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  physics.toggleDrs();
+});
+
+gyro.onShiftUp = triggerShiftUp;
+gyro.onShiftDown = triggerShiftDown;
+gyro.onDrsToggle = () => physics.toggleDrs();
+gyro.onResetCar = () => {
+  physics.resetToNearestTrack();
+  showToast('RESET ON TRACK');
+};
+
+// --- Assists & Tuning Controls ---
+const rngLock = document.getElementById('rng-lock') as HTMLInputElement;
+const rngPitch = document.getElementById('rng-pitch') as HTMLInputElement;
+const valLock = document.getElementById('val-lock')!;
+const valPitch = document.getElementById('val-pitch')!;
+
+const setSteerAssist = document.getElementById('set-steer-assist') as HTMLInputElement;
+const setRacingLine = document.getElementById('set-racing-line') as HTMLInputElement;
+const setAbs = document.getElementById('set-abs') as HTMLInputElement;
+const setAutoShift = document.getElementById('set-auto-shift') as HTMLInputElement;
+const setHorizonLock = document.getElementById('set-horizon-lock') as HTMLInputElement;
+const setInvertPedals = document.getElementById('set-invert-pedals') as HTMLInputElement;
+const setHalo = document.getElementById('set-halo') as HTMLInputElement;
+const setAudio = document.getElementById('set-audio') as HTMLInputElement;
+
+function syncSegButtons(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-brake-assist]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.brakeAssist === physics.settings.brakingAssist);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-tc]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tc === physics.settings.tractionControl);
+  });
+}
+
+function syncSettingsFromDrawer(): void {
+  gyro.settings.maxLockDeg = Number(rngLock.value);
+  gyro.settings.pedalPitchRangeDeg = Number(rngPitch.value);
+  gyro.settings.horizonLock = setHorizonLock.checked;
+  gyro.settings.invertPedals = setInvertPedals.checked;
+
+  physics.settings.steeringAssist = setSteerAssist.checked;
+  physics.settings.abs = setAbs.checked;
+  physics.settings.autoShift = setAutoShift.checked;
+
+  builtTrack.racingLineMesh.visible = setRacingLine.checked;
+  cockpit.setHaloVisible(setHalo.checked);
+  audio.setEnabled(setAudio.checked);
+
+  valLock.textContent = `${rngLock.value}° → 180°`;
+  valPitch.textContent = `${rngPitch.value}°`;
+  syncSegButtons();
+}
+
+function applyAssistPreset(preset: AssistPreset): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-assist-preset]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.assistPreset === preset);
+  });
+
+  if (preset === 'rookie') {
+    physics.settings.brakingAssist = 'low';
+    physics.settings.tractionControl = 'full';
+    setSteerAssist.checked = true;
+    setRacingLine.checked = true;
+    setAbs.checked = true;
+    setAutoShift.checked = true;
+  } else if (preset === 'sport') {
+    physics.settings.brakingAssist = 'off';
+    physics.settings.tractionControl = 'med';
+    setSteerAssist.checked = false;
+    setRacingLine.checked = true;
+    setAbs.checked = true;
+    setAutoShift.checked = true;
+  } else {
+    physics.settings.brakingAssist = 'off';
+    physics.settings.tractionControl = 'off';
+    setSteerAssist.checked = false;
+    setRacingLine.checked = false;
+    setAbs.checked = false;
+    setAutoShift.checked = false;
+  }
+
+  syncSettingsFromDrawer();
+  if (running) {
+    showToast(
+      preset === 'rookie'
+        ? 'ROOKIE ASSISTS: BRAKE LOW · STEER · TC FULL · ABS'
+        : preset === 'sport'
+          ? 'SPORT: TC MED · ABS · RACING LINE'
+          : 'PURE SIM: ALL ASSISTS OFF'
+    );
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-assist-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const p = btn.dataset.assistPreset as AssistPreset;
+    if (p === 'rookie' || p === 'sport' || p === 'sim') applyAssistPreset(p);
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-brake-assist]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const lvl = btn.dataset.brakeAssist as BrakingAssistLevel;
+    if (lvl === 'off' || lvl === 'low' || lvl === 'high') {
+      physics.settings.brakingAssist = lvl;
+      syncSegButtons();
+    }
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-tc]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const lvl = btn.dataset.tc as TcLevel;
+    if (lvl === 'off' || lvl === 'med' || lvl === 'full') {
+      physics.settings.tractionControl = lvl;
+      syncSegButtons();
+    }
+  });
+});
+
+[rngLock, rngPitch, setSteerAssist, setRacingLine, setAbs, setAutoShift, setHorizonLock, setInvertPedals, setHalo, setAudio].forEach(
+  (el) => el.addEventListener('input', syncSettingsFromDrawer)
+);
+
+function enterDrivingMode(): void {
+  syncSettingsFromDrawer();
+  elTrackName.textContent = circuit.def.name;
+  startOverlay.classList.add('hidden');
+  hudRoot.classList.remove('hud-hidden');
+  running = true;
+  launchRampTimer = 0.85;
+  syncTouchPedalVisibility();
+}
+
+// CRITICAL FOR iOS SAFARI AUDIO: Unlock AudioContext SYNCHRONOUSLY BEFORE any `await`!
+document.getElementById('btn-start-gyro')!.addEventListener('click', async () => {
+  audio.unlockAndStart();
+  sensorStatus.textContent = 'Enabling motion sensors...';
+  const result = await gyro.requestPermissionAndStart();
+  if (!result.ok) {
+    sensorStatus.textContent = result.message;
+    return;
+  }
+  audio.ensureResumed();
+  enterDrivingMode();
+  showToast(
+    pedalMode === 'brake-tilt'
+      ? 'RELAXED = FULL GAS · TILT BACK = FEATHER → BRAKE'
+      : pedalMode === 'two-way'
+        ? '2-WAY TILT · FORWARD = GAS · BACK = BRAKE'
+        : 'GYRO STEER (±45° → 180°) · ANALOG THUMB PEDALS'
+  );
+});
+
+document.getElementById('btn-start-desktop')!.addEventListener('click', () => {
+  audio.unlockAndStart();
+  gyro.enableDesktopMode();
+  enterDrivingMode();
+  showToast('DESKTOP: A/D STEER · W/S PEDALS · Q/E SHIFT · F DRS');
+});
+
+document.getElementById('btn-start-flip')!.addEventListener('click', flipLandscape);
+document.getElementById('btn-flip')!.addEventListener('click', flipLandscape);
+
+document.getElementById('btn-start-full')!.addEventListener('click', () => void toggleFullscreen());
+document.getElementById('btn-fullscreen')!.addEventListener('click', () => void toggleFullscreen());
+
+document.getElementById('btn-recal')!.addEventListener('click', () => {
+  audio.ensureResumed();
+  gyro.calibrate();
+  showToast('PEDAL NEUTRAL & LANDSCAPE ZEROED');
+});
+
+document.getElementById('btn-reset')!.addEventListener('click', () => {
+  physics.resetToNearestTrack();
+  showToast('RESET ON TRACK');
+});
+
+document.getElementById('btn-settings')!.addEventListener('click', () => {
+  settingsDrawer.classList.remove('drawer-hidden');
+});
+
+document.getElementById('btn-close-settings')!.addEventListener('click', () => {
+  audio.ensureResumed();
+  settingsDrawer.classList.add('drawer-hidden');
+});
+
+document.getElementById('btn-recal-drawer')!.addEventListener('click', () => {
+  gyro.calibrate();
+  settingsDrawer.classList.add('drawer-hidden');
+  showToast('ZEROED TO LANDSCAPE');
+});
+
+// Initialize default Rookie assists cleanly
+applyAssistPreset('rookie');
+
+// --- Main Loop (240 Hz Fixed Physics + Horizon-Locked Rendering) ---
+let lastFrameTime = performance.now();
+let physicsAccum = 0;
+const PHYSICS_DT = 1 / 240;
+
+function animate(now: number): void {
+  requestAnimationFrame(animate);
+
+  const frameDt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+  lastFrameTime = now;
+
+  const ctrl = gyro.update(frameDt);
+  applyLandscapeLayout(ctrl.hudBaseAngleDeg);
+
+  // Compute smooth analog touch slider values
+  let rawTouchGas = 0;
+  gasPointerLevels.forEach((v) => {
+    if (v > rawTouchGas) rawTouchGas = v;
+  });
+  let rawTouchBrake = 0;
+  brakePointerLevels.forEach((v) => {
+    if (v > rawTouchBrake) rawTouchBrake = v;
+  });
+
+  const riseAlpha = 1 - Math.exp(-frameDt / 0.055);
+  const fallAlpha = 1 - Math.exp(-frameDt / 0.035);
+  touchGasSmoothed += (rawTouchGas - touchGasSmoothed) * (rawTouchGas > touchGasSmoothed ? riseAlpha : fallAlpha);
+  touchBrakeSmoothed +=
+    (rawTouchBrake - touchBrakeSmoothed) * (rawTouchBrake > touchBrakeSmoothed ? riseAlpha : fallAlpha);
+
+  padGasFill.style.height = `${Math.round(touchGasSmoothed * 100)}%`;
+  padBrakeFill.style.height = `${Math.round(touchBrakeSmoothed * 100)}%`;
+
+  let effectiveThrottleIn = ctrl.throttle;
+  let effectiveBrakeIn = ctrl.brake;
+
+  if (pedalMode === 'sliders') {
+    effectiveThrottleIn = Math.max(touchGasSmoothed, ctrl.gyroActive ? 0 : ctrl.throttle);
+    effectiveBrakeIn = Math.max(touchBrakeSmoothed, ctrl.gyroActive ? 0 : ctrl.brake);
+  } else if (pedalMode === 'brake-tilt' && ctrl.gyroActive) {
+    // Smooth 0.55s grid launch after tapping DRIVE so hands settle cleanly before full power kicks in
+    if (launchRampTimer > 0) {
+      launchRampTimer = Math.max(0, launchRampTimer - frameDt);
+      const launchScale = launchRampTimer > 0.4 ? 0 : (0.4 - launchRampTimer) / 0.4;
+      effectiveThrottleIn *= launchScale;
+    }
+  }
+
+  if (running && settingsDrawer.classList.contains('drawer-hidden')) {
+    physicsAccum += frameDt;
+    let substeps = 0;
+    while (physicsAccum >= PHYSICS_DT && substeps < 12) {
+      physics.step(PHYSICS_DT, ctrl.steer, effectiveThrottleIn, effectiveBrakeIn);
+      physicsAccum -= PHYSICS_DT;
+      substeps++;
+    }
+
+    lapTimeSec += frameDt;
+    const prog = physics.telemetry.trackSample.progress;
+    if (prog > 0.42 && prog < 0.65) {
+      passedHalfway = true;
+    }
+    if (passedHalfway && prevProgress > 0.85 && prog < 0.15) {
+      if (bestLapSec === null || lapTimeSec < bestLapSec) {
+        bestLapSec = lapTimeSec;
+        elBest.textContent = formatLapTime(bestLapSec);
+        elBestWrap.classList.remove('hidden');
+        showToast(`BEST LAP · ${formatLapTime(bestLapSec)}`);
+      } else {
+        showToast(`LAP ${lapNumber} · ${formatLapTime(lapTimeSec)}`);
+      }
+      lapNumber += 1;
+      lapTimeSec = 0;
+      passedHalfway = false;
+    }
+    prevProgress = prog;
+  }
+
+  const t = physics.telemetry;
+  cockpit.update(t, ctrl.visualWheelAngleDeg, frameDt, now);
+  builtTrack.updateDynamicRacingLine(t.trackSample.index, t.speedMs);
+
+  // Driver/T-Cam G-force head shift + apex look-in
+  const hAlpha = Math.min(1, frameDt * 12);
+  const gScale = cameraMode === 'tcam' ? 0.55 : 1.0;
+  headX += (Math.max(-0.04, Math.min(0.04, -t.gLat * 0.011 * gScale)) - headX) * hAlpha;
+  headY += (Math.max(-0.02, Math.min(0.02, t.kerbVibration * 0.012)) - headY) * hAlpha;
+  headZ += (Math.max(-0.035, Math.min(0.035, t.gLong * 0.008 * gScale)) - headZ) * hAlpha;
+  headLookYaw += (-ctrl.steer * (cameraMode === 'tcam' ? 0.045 : 0.075) - headLookYaw) * Math.min(1, frameDt * 8);
+
+  if (cameraMode === 'tcam') {
+    // F1 25 Default TV Pod (T-Cam) above airbox looking cleanly over helmet, halo, sidepods & front tires!
+    cameraRig.position.set(headX, 1.46 + headY, 0.28 + headZ);
+  } else {
+    // First-person cockpit eye view (with center Halo column invisible!)
+    cameraRig.position.set(headX, 0.84 + headY, -0.20 + headZ);
+  }
+
+  // Dynamic subtle speed FOV boost (+4.5° at 330 km/h like F1 25!)
+  const speedFovBoost = Math.max(0, Math.min(4.8, ((t.speedKmh - 130) / 210) * 4.8));
+  const targetFov = baseCameraFov + speedFovBoost;
+  if (Math.abs(camera.fov - targetFov) > 0.04) {
+    camera.fov += (targetFov - camera.fov) * Math.min(1, frameDt * 8);
+    camera.updateProjectionMatrix();
+  }
+
+  // HORIZON-LOCKED CAMERA
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = headLookYaw;
+  const basePitch = cameraMode === 'tcam' ? -0.165 : -0.055;
+  camera.rotation.x = basePitch + cockpit.gradePitch + t.pitchVisualRad * 0.45;
+  camera.rotation.z = ctrl.horizonRollRad;
+
+  // Keep sky dome & real-time sun shadow frustum centered on the car!
+  skyDome.position.set(t.x, t.y, t.z);
+  sunLight.position.set(t.x + 18, t.y + 28, t.z + 12);
+  sunLight.target.position.set(t.x, t.y, t.z);
+  sunLight.target.updateMatrixWorld();
+
+  if (running) {
+    audio.update(t);
+
+    elCorner.textContent = t.trackSample.cornerName;
+    elLap.textContent = String(lapNumber);
+    elLapTime.textContent = formatLapTime(lapTimeSec);
+    elSpeed.textContent = String(Math.round(t.speedKmh));
+    elGear.textContent = t.gear === 0 ? 'N' : t.gear === -1 ? 'R' : String(t.gear);
+
+    const rpmPct = Math.max(0, Math.min(100, ((t.rpm - 4500) / (t.maxRpm - 4500)) * 100));
+    elBarRpm.style.width = `${rpmPct.toFixed(1)}%`;
+    elBarBrake.style.width = `${Math.round(t.brakeApplied * 100)}%`;
+    elBarThrottle.style.width = `${Math.round(t.throttleApplied * 100)}%`;
+
+    if (t.frontLockup > 0.28) {
+      elStatusPill.textContent = 'LOCKUP';
+      elStatusPill.className = 'status-pill lockup';
+    } else if (t.drsActive) {
+      elStatusPill.textContent = 'DRS OPEN';
+      elStatusPill.className = 'status-pill drs-on';
+    } else if (t.drsAvailable) {
+      elStatusPill.textContent = 'TAP DRS';
+      elStatusPill.className = 'status-pill drs-ready';
+    } else {
+      elStatusPill.className = 'status-pill hidden';
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+requestAnimationFrame(animate);
