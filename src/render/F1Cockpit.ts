@@ -7,6 +7,101 @@ import { DETACH_THRESHOLD, WHEEL_DETACH_THRESHOLD } from '../sim/DamageModel';
 const NOSE_DETACH_THRESHOLD = 0.78;
 
 export type CameraMode = 'tcam' | 'cockpit';
+export type TeamLivery = 'scuderia' | 'papaya' | 'silver' | 'bull';
+
+/** Per-team livery palette driving every procedural livery texture + solid livery/accent materials. */
+interface LiveryPalette {
+  dark: string; // shadowed flank tone
+  base: string; // primary body colour (solid livery material)
+  bright: string; // highlight / top shoulder tone
+  stripe: string; // primary stripe (was white)
+  accent: string; // pinstripe / trim (was gold)
+  text: string; // branding text on body colour
+  noseTip: string | null; // null = exposed-carbon tip
+  glove: string;
+  helmetCrown: string;
+  helmetCrest: string;
+  wheelNut: string;
+}
+
+const LIVERY_PALETTES: Record<TeamLivery, LiveryPalette> = {
+  scuderia: {
+    dark: '#8c060e',
+    base: '#dc0c18',
+    bright: '#e81220',
+    stripe: '#f5f7fb',
+    accent: '#f5c542',
+    text: '#ffffff',
+    noseTip: null,
+    glove: '#d90b18',
+    helmetCrown: '#d90b18',
+    helmetCrest: '#f5c542',
+    wheelNut: '#e61018',
+  },
+  papaya: {
+    dark: '#b34f00',
+    base: '#ff7300',
+    bright: '#ff8a26',
+    stripe: '#1b1f27',
+    accent: '#22e5ff',
+    text: '#ffffff',
+    noseTip: null,
+    glove: '#ff7300',
+    helmetCrown: '#ff7300',
+    helmetCrest: '#22e5ff',
+    wheelNut: '#ff7300',
+  },
+  silver: {
+    dark: '#8e98a3',
+    base: '#c8d2dc',
+    bright: '#e4ebf2',
+    stripe: '#00d2be',
+    accent: '#00d2be',
+    text: '#11141b',
+    noseTip: null,
+    glove: '#00d2be',
+    helmetCrown: '#00d2be',
+    helmetCrest: '#c8d2dc',
+    wheelNut: '#00d2be',
+  },
+  bull: {
+    dark: '#0a1330',
+    base: '#121f46',
+    bright: '#1c2c5e',
+    stripe: '#dc0c18',
+    accent: '#facc15',
+    text: '#ffffff',
+    noseTip: '#facc15',
+    glove: '#121f46',
+    helmetCrown: '#121f46',
+    helmetCrest: '#facc15',
+    wheelNut: '#facc15',
+  },
+};
+
+interface LiveryTextureSet {
+  nose: THREE.CanvasTexture;
+  finL: THREE.CanvasTexture;
+  finR: THREE.CanvasTexture;
+  sidepod: THREE.CanvasTexture;
+  endplateL: THREE.CanvasTexture;
+  endplateR: THREE.CanvasTexture;
+  drs: THREE.CanvasTexture;
+  helmet: THREE.CanvasTexture;
+}
+
+function createLiveryTextureSet(p: LiveryPalette): LiveryTextureSet {
+  return {
+    nose: createLiveryNoseTexture(p),
+    finL: createSharkFinTexture(false, p),
+    finR: createSharkFinTexture(true, p),
+    sidepod: createSidepodLiveryTexture(p),
+    endplateL: createRearEndplateTexture(false, p),
+    endplateR: createRearEndplateTexture(true, p),
+    drs: createDrsFlapTexture(p),
+    helmet: createHelmetTexture(p),
+  };
+}
 
 interface SmokePuff {
   mesh: THREE.Mesh;
@@ -103,7 +198,7 @@ function createCarbonTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createLiveryNoseTexture(): THREE.CanvasTexture {
+function createLiveryNoseTexture(p: LiveryPalette = LIVERY_PALETTES.scuderia): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 1024;
@@ -113,11 +208,11 @@ function createLiveryNoseTexture(): THREE.CanvasTexture {
   const baseGrad = ctx.createLinearGradient(0, 0, 512, 0);
   baseGrad.addColorStop(0.0, '#161920');
   baseGrad.addColorStop(0.08, '#1b1f27');
-  baseGrad.addColorStop(0.11, '#8c060e');
-  baseGrad.addColorStop(0.26, '#cc0a16');
-  baseGrad.addColorStop(0.5, '#e81220');
-  baseGrad.addColorStop(0.74, '#cc0a16');
-  baseGrad.addColorStop(0.89, '#8c060e');
+  baseGrad.addColorStop(0.11, p.dark);
+  baseGrad.addColorStop(0.26, p.base);
+  baseGrad.addColorStop(0.5, p.bright);
+  baseGrad.addColorStop(0.74, p.base);
+  baseGrad.addColorStop(0.89, p.dark);
   baseGrad.addColorStop(0.92, '#1b1f27');
   baseGrad.addColorStop(1.0, '#161920');
   ctx.fillStyle = baseGrad;
@@ -125,14 +220,14 @@ function createLiveryNoseTexture(): THREE.CanvasTexture {
 
   // Subtle dark exposed-carbon nose tip & front vanity panel trim
   const tipGrad = ctx.createLinearGradient(0, 0, 0, 115);
-  tipGrad.addColorStop(0, '#171b22');
-  tipGrad.addColorStop(0.7, '#1d222b');
-  tipGrad.addColorStop(1, 'rgba(204,10,22,0)');
+  tipGrad.addColorStop(0, p.noseTip ?? '#171b22');
+  tipGrad.addColorStop(0.7, p.noseTip ?? '#1d222b');
+  tipGrad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = tipGrad;
   ctx.fillRect(0, 0, 512, 115);
 
   // Tapered crisp white center stripe + twin metallic gold pinstripes
-  ctx.fillStyle = '#f5f7fb';
+  ctx.fillStyle = p.stripe;
   ctx.beginPath();
   ctx.moveTo(240, 70);
   ctx.lineTo(272, 70);
@@ -141,7 +236,7 @@ function createLiveryNoseTexture(): THREE.CanvasTexture {
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = '#f5c542';
+  ctx.strokeStyle = p.accent;
   ctx.lineWidth = 6;
   ctx.beginPath();
   ctx.moveTo(230, 70);
@@ -167,7 +262,7 @@ function createLiveryNoseTexture(): THREE.CanvasTexture {
   ctx.beginPath();
   ctx.roundRect(184, 340, 144, 148, 16);
   ctx.fill();
-  ctx.strokeStyle = '#f5c542';
+  ctx.strokeStyle = p.accent;
   ctx.lineWidth = 5;
   ctx.stroke();
 
@@ -179,7 +274,7 @@ function createLiveryNoseTexture(): THREE.CanvasTexture {
   ctx.restore();
 
   // Sleek gold crest chevron near nose tip
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.beginPath();
   ctx.moveTo(256, 145);
   ctx.lineTo(286, 185);
@@ -274,7 +369,7 @@ function fillLiveryText(
  * Dorsal shark-fin decal mapped in fin-shape space (x = car z 0.46..1.82, y = car y 0.56..1.08) so the
  * livery is clipped exactly to the fin silhouette. `mirrorText` is used for the +X (mirrored) decal.
  */
-function createSharkFinTexture(mirrorText: boolean): THREE.CanvasTexture {
+function createSharkFinTexture(mirrorText: boolean, p: LiveryPalette = LIVERY_PALETTES.scuderia): THREE.CanvasTexture {
   const W = 1024;
   const H = 392;
   const canvas = document.createElement('canvas');
@@ -284,11 +379,11 @@ function createSharkFinTexture(mirrorText: boolean): THREE.CanvasTexture {
   const px = (z: number) => ((z - 0.46) / 1.36) * W;
   const py = (y: number) => (1 - (y - 0.56) / 0.52) * H;
 
-  // Crimson base
+  // Team-colour base
   const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#e21220');
-  grad.addColorStop(0.6, '#c80a16');
-  grad.addColorStop(1, '#8e0610');
+  grad.addColorStop(0, p.bright);
+  grad.addColorStop(0.6, p.base);
+  grad.addColorStop(1, p.dark);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
@@ -303,7 +398,7 @@ function createSharkFinTexture(mirrorText: boolean): THREE.CanvasTexture {
   ctx.fill();
 
   // White + gold diagonal livery slash
-  ctx.fillStyle = '#f5f7fb';
+  ctx.fillStyle = p.stripe;
   ctx.beginPath();
   ctx.moveTo(px(1.26), 0);
   ctx.lineTo(px(1.3), 0);
@@ -311,7 +406,7 @@ function createSharkFinTexture(mirrorText: boolean): THREE.CanvasTexture {
   ctx.lineTo(px(1.04), H);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.beginPath();
   ctx.moveTo(px(1.235), 0);
   ctx.lineTo(px(1.25), 0);
@@ -321,7 +416,7 @@ function createSharkFinTexture(mirrorText: boolean): THREE.CanvasTexture {
   ctx.fill();
 
   // Gold pinstripe tracing the fin's upper edge
-  ctx.strokeStyle = '#f5c542';
+  ctx.strokeStyle = p.accent;
   ctx.lineWidth = 5;
   ctx.beginPath();
   ctx.moveTo(px(0.46), py(1.045));
@@ -335,11 +430,12 @@ function createSharkFinTexture(mirrorText: boolean): THREE.CanvasTexture {
   ctx.font = 'italic 900 132px system-ui, -apple-system, sans-serif';
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   fillLiveryText(ctx, '18', px(0.8) + 4, py(0.945) + 4, mirrorText);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = p.text;
   fillLiveryText(ctx, '18', px(0.8), py(0.945), mirrorText);
   ctx.font = 'italic 900 40px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#ffffff'; // sits on the exposed-carbon sweep
   fillLiveryText(ctx, 'APEX 180', px(1.5), py(0.79), mirrorText);
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.font = '800 24px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, 'P-ZERO', px(1.52), py(0.73), mirrorText);
 
@@ -370,7 +466,7 @@ function createSharkFinTexture(mirrorText: boolean): THREE.CanvasTexture {
   return tex;
 }
 
-function createHelmetTexture(): THREE.CanvasTexture {
+function createHelmetTexture(p: LiveryPalette = LIVERY_PALETTES.scuderia): THREE.CanvasTexture {
   // SphereGeometry UV: u = 0 (-X) -> 0.25 (back, +Z) -> 0.5 (+X) -> 0.75 (visor, -Z); v = 1 at crown
   const W = 1024;
   const H = 512;
@@ -387,7 +483,7 @@ function createHelmetTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, W, H);
 
   // Crimson crown with flowing side swooshes toward the visor
-  ctx.fillStyle = '#d90b18';
+  ctx.fillStyle = p.helmetCrown;
   ctx.fillRect(0, 0, W, 118);
   for (const cx of [256, 768]) {
     ctx.beginPath();
@@ -398,7 +494,7 @@ function createHelmetTexture(): THREE.CanvasTexture {
   }
 
   // Gold + carbon pinstripes under the crown
-  ctx.strokeStyle = '#f5c542';
+  ctx.strokeStyle = p.accent;
   ctx.lineWidth = 9;
   ctx.beginPath();
   ctx.moveTo(0, 124);
@@ -419,8 +515,8 @@ function createHelmetTexture(): THREE.CanvasTexture {
   ctx.lineTo(W, 136);
   ctx.stroke();
 
-  // Gold crest star on the crown (rear-top, visible from the T-Cam)
-  ctx.fillStyle = '#f5c542';
+  // Team crest star on the crown (rear-top, visible from the T-Cam)
+  ctx.fillStyle = p.helmetCrest;
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
     const a = -Math.PI / 2 + (i * Math.PI) / 5;
@@ -438,9 +534,9 @@ function createHelmetTexture(): THREE.CanvasTexture {
   ctx.textBaseline = 'middle';
   ctx.font = 'italic 900 112px system-ui, -apple-system, sans-serif';
   ctx.lineWidth = 8;
-  ctx.strokeStyle = '#f5c542';
+  ctx.strokeStyle = p.helmetCrest;
   ctx.strokeText('18', 256, 318);
-  ctx.fillStyle = '#d90b18';
+  ctx.fillStyle = p.helmetCrown;
   ctx.fillText('18', 256, 318);
 
   // Side sponsor branding (wraps the u = 0/1 seam on -X, centred at u = 0.5 on +X)
@@ -449,9 +545,9 @@ function createHelmetTexture(): THREE.CanvasTexture {
   for (const x of [0, 512, W]) ctx.fillText('APEX 180', x, 300);
 
   // Crimson chin band with gold trim
-  ctx.fillStyle = '#d90b18';
+  ctx.fillStyle = p.helmetCrown;
   ctx.fillRect(0, 404, W, 108);
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.helmetCrest;
   ctx.fillRect(0, 396, W, 8);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -500,11 +596,13 @@ function createTireTreadTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Pirelli compound sidewall stripe colours (Soft RED / Medium YELLOW / Hard WHITE). */
-const COMPOUND_STRIPE_COLOR: Record<TireCompound, string> = {
+/** Pirelli sidewall stripe colours (Soft RED / Medium YELLOW / Hard WHITE / wet Intermediate GREEN). */
+type SidewallKey = TireCompound | 'inter';
+const COMPOUND_STRIPE_COLOR: Record<SidewallKey, string> = {
   soft: '#ef1a22',
   medium: '#facc15',
   hard: '#f2f5fa',
+  inter: '#18b84e',
 };
 
 function createPirelliSidewallTexture(stripeColor: string): THREE.CanvasTexture {
@@ -599,7 +697,7 @@ function createPirelliSidewallTexture(stripeColor: string): THREE.CanvasTexture 
  * 0 = floor seam, 0.25 = outboard flank, 0.5 = top, 0.75 = inboard, 1 = floor seam.
  * Layout is mirror-symmetric about the canvas centre and the edge columns are plain bands (clamped).
  */
-function createSidepodLiveryTexture(): THREE.CanvasTexture {
+function createSidepodLiveryTexture(p: LiveryPalette = LIVERY_PALETTES.scuderia): THREE.CanvasTexture {
   const W = 1024;
   const H = 512;
   const canvas = document.createElement('canvas');
@@ -609,13 +707,13 @@ function createSidepodLiveryTexture(): THREE.CanvasTexture {
   const yv = (v: number) => (1 - v) * H;
   const cx = W / 2;
 
-  // Crimson body with brighter top shoulder
+  // Team-colour body with brighter top shoulder
   const base = ctx.createLinearGradient(0, 0, 0, H);
-  base.addColorStop(0, '#8c060e');
-  base.addColorStop(0.3, '#c60a16');
-  base.addColorStop(0.5, '#e81220');
-  base.addColorStop(0.7, '#cc0a16');
-  base.addColorStop(1, '#8c060e');
+  base.addColorStop(0, p.dark);
+  base.addColorStop(0.3, p.base);
+  base.addColorStop(0.5, p.bright);
+  base.addColorStop(0.7, p.base);
+  base.addColorStop(1, p.dark);
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, W, H);
 
@@ -625,9 +723,9 @@ function createSidepodLiveryTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, W, yv(0.86));
 
   // Gold + white pinstripes above the undercut
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.fillRect(0, yv(0.212), W, 5);
-  ctx.fillStyle = '#f5f7fb';
+  ctx.fillStyle = p.stripe;
   ctx.fillRect(0, yv(0.226), W, 3);
 
   // Panel seams: shoulder seam, top seam, and two bodywork joints (symmetric about centre)
@@ -652,17 +750,17 @@ function createSidepodLiveryTexture(): THREE.CanvasTexture {
   ctx.font = 'italic 900 46px system-ui, -apple-system, sans-serif';
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
   ctx.fillText('APEX 180', cx + 3, yv(0.33) + 3);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = p.text;
   ctx.fillText('APEX 180', cx, yv(0.33));
 
   ctx.fillStyle = '#11141b';
   ctx.beginPath();
   ctx.roundRect(cx - 78, yv(0.52) - 20, 156, 40, 8);
   ctx.fill();
-  ctx.strokeStyle = '#f5c542';
+  ctx.strokeStyle = p.accent;
   ctx.lineWidth = 3;
   ctx.stroke();
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.font = '900 28px system-ui, -apple-system, sans-serif';
   ctx.fillText('P-ZERO', cx, yv(0.52) + 1);
 
@@ -676,7 +774,7 @@ function createSidepodLiveryTexture(): THREE.CanvasTexture {
  * Rear wing endplate livery in endplate-shape space (x 0..0.44 front->rear, y 0..0.76).
  * `mirrorText` for the right (+X) endplate whose outboard face shows the texture mirrored.
  */
-function createRearEndplateTexture(mirrorText: boolean): THREE.CanvasTexture {
+function createRearEndplateTexture(mirrorText: boolean, p: LiveryPalette = LIVERY_PALETTES.scuderia): THREE.CanvasTexture {
   const W = 512;
   const H = 884;
   const canvas = document.createElement('canvas');
@@ -686,7 +784,7 @@ function createRearEndplateTexture(mirrorText: boolean): THREE.CanvasTexture {
   const px = (x: number) => (x / 0.44) * W;
   const py = (y: number) => (1 - y / 0.76) * H;
 
-  ctx.fillStyle = '#d20b17';
+  ctx.fillStyle = p.base;
   ctx.fillRect(0, 0, W, H);
 
   // Exposed-carbon lower section with a raked white/gold transition
@@ -698,7 +796,7 @@ function createRearEndplateTexture(mirrorText: boolean): THREE.CanvasTexture {
   ctx.lineTo(0, H);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#f5f7fb';
+  ctx.fillStyle = p.stripe;
   ctx.beginPath();
   ctx.moveTo(0, py(0.42));
   ctx.lineTo(W, py(0.32));
@@ -706,7 +804,7 @@ function createRearEndplateTexture(mirrorText: boolean): THREE.CanvasTexture {
   ctx.lineTo(0, py(0.4));
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.beginPath();
   ctx.moveTo(0, py(0.435));
   ctx.lineTo(W, py(0.335));
@@ -717,15 +815,15 @@ function createRearEndplateTexture(mirrorText: boolean): THREE.CanvasTexture {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = p.text;
   ctx.font = 'italic 900 84px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, 'APEX', px(0.22), py(0.6), mirrorText);
   ctx.font = 'italic 900 64px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, '180', px(0.24), py(0.51), mirrorText);
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.font = '900 54px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, '#18', px(0.22), py(0.69), mirrorText);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = '#ffffff'; // sits on the exposed-carbon lower section
   ctx.font = '800 34px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, 'P-ZERO', px(0.21), py(0.17), mirrorText);
 
@@ -745,7 +843,7 @@ function createRearEndplateTexture(mirrorText: boolean): THREE.CanvasTexture {
  * DRS flap livery. Wing UVs: u = 0..2 across span (repeat 0.5 -> 0..1), v = 0 LE -> 0.5 TE (upper)
  * -> 1 LE (lower). The rear-visible pressure (lower) surface is canvas rows 0..H/2, drawn flipped.
  */
-function createDrsFlapTexture(): THREE.CanvasTexture {
+function createDrsFlapTexture(p: LiveryPalette = LIVERY_PALETTES.scuderia): THREE.CanvasTexture {
   const W = 1024;
   const H = 256;
   const canvas = document.createElement('canvas');
@@ -753,21 +851,21 @@ function createDrsFlapTexture(): THREE.CanvasTexture {
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#d20b17';
+  ctx.fillStyle = p.base;
   ctx.fillRect(0, 0, W, H);
   // Upper suction surface: exposed carbon with gold trailing-edge pinstripe
   ctx.fillStyle = createTwillPattern(ctx, 4);
   ctx.fillRect(0, H / 2 + 6, W, H / 2 - 6);
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.fillRect(0, H / 2 - 4, W, 8);
 
   // Lower (rear-facing) surface branding; ~1.58x horizontal stretch compensates span/chord texel density
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = p.text;
   ctx.font = 'italic 900 64px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, 'APEX 180', W / 2, H / 4, false, 1.58, true);
-  ctx.fillStyle = '#f5c542';
+  ctx.fillStyle = p.accent;
   ctx.font = '900 34px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, 'P-ZERO', W * 0.12, H / 4, false, 1.58, true);
   fillLiveryText(ctx, 'P-ZERO', W * 0.88, H / 4, false, 1.58, true);
@@ -1365,9 +1463,24 @@ export class F1Cockpit {
   private lastOledDraw = 0;
 
   // Pirelli compound sidewalls: lazily cached per compound, swapped on the shared sidewall material
-  private readonly sidewallTexCache = new Map<TireCompound, THREE.CanvasTexture>();
+  // (wet track -> Intermediate GREEN sidewalls on all 4 tires)
+  private readonly sidewallTexCache = new Map<SidewallKey, THREE.CanvasTexture>();
   private readonly tireSidewallMat: THREE.MeshStandardMaterial;
-  private sidewallCompound: TireCompound = 'soft';
+  private sidewallCompound: SidewallKey = 'soft';
+
+  // Selectable team livery: texture sets lazily cached per team, swapped onto shared materials
+  private livery: TeamLivery = 'scuderia';
+  private readonly liveryTexCache = new Map<TeamLivery, LiveryTextureSet>();
+  private readonly noseLiveryMat: THREE.MeshPhysicalMaterial;
+  private readonly helmetMat: THREE.MeshPhysicalMaterial;
+  private readonly liveryBodyMat: THREE.MeshPhysicalMaterial;
+  private readonly liveryAccentMat: THREE.MeshPhysicalMaterial;
+  private readonly gloveMat: THREE.MeshStandardMaterial;
+  private readonly wheelNutMat: THREE.MeshStandardMaterial;
+  private readonly liveryDecalMats: Record<
+    'finL' | 'finR' | 'sidepod' | 'endplateL' | 'endplateR' | 'drs',
+    THREE.MeshPhysicalMaterial
+  >;
 
   // Front lockup tire smoke pool (world space)
   public readonly smokeGroup = new THREE.Group();
@@ -1385,8 +1498,7 @@ export class F1Cockpit {
 
     // --- High-End PBR 2026 Materials ---
     const carbonTex = createCarbonTexture();
-    const noseLiveryTex = createLiveryNoseTexture();
-    const helmetTex = createHelmetTexture();
+    const liveryTex = this.getLiveryTextures(this.livery);
     const grainTex = createGrainBumpTexture();
     const glowTex = createGlowTexture();
 
@@ -1404,22 +1516,22 @@ export class F1Cockpit {
       clearcoat: 0.9,
       clearcoatRoughness: 0.1,
     });
-    const liveryRedMat = new THREE.MeshPhysicalMaterial({
+    const liveryRedMat = (this.liveryBodyMat = new THREE.MeshPhysicalMaterial({
       color: 0xd90b18,
       roughness: 0.16,
       metalness: 0.44,
       clearcoat: 1.0,
       clearcoatRoughness: 0.07,
       reflectivity: 0.95,
-    });
-    const noseLiveryMat = new THREE.MeshPhysicalMaterial({
-      map: noseLiveryTex,
+    }));
+    const noseLiveryMat = (this.noseLiveryMat = new THREE.MeshPhysicalMaterial({
+      map: liveryTex.nose,
       roughness: 0.16,
       metalness: 0.4,
       clearcoat: 1.0,
       clearcoatRoughness: 0.07,
       reflectivity: 0.95,
-    });
+    }));
     // High-res livery decal materials (left/right variants keep text readable on mirrored faces)
     const buildLiveryMat = (map: THREE.Texture) =>
       new THREE.MeshPhysicalMaterial({
@@ -1429,12 +1541,20 @@ export class F1Cockpit {
         clearcoat: 1.0,
         clearcoatRoughness: 0.07,
       });
-    const sharkFinMatL = buildLiveryMat(createSharkFinTexture(false));
-    const sharkFinMatR = buildLiveryMat(createSharkFinTexture(true));
-    const sidepodLiveryMat = buildLiveryMat(createSidepodLiveryTexture());
-    const rearEndplateMatL = buildLiveryMat(createRearEndplateTexture(false));
-    const rearEndplateMatR = buildLiveryMat(createRearEndplateTexture(true));
-    const drsFlapMat = buildLiveryMat(createDrsFlapTexture());
+    const sharkFinMatL = buildLiveryMat(liveryTex.finL);
+    const sharkFinMatR = buildLiveryMat(liveryTex.finR);
+    const sidepodLiveryMat = buildLiveryMat(liveryTex.sidepod);
+    const rearEndplateMatL = buildLiveryMat(liveryTex.endplateL);
+    const rearEndplateMatR = buildLiveryMat(liveryTex.endplateR);
+    const drsFlapMat = buildLiveryMat(liveryTex.drs);
+    this.liveryDecalMats = {
+      finL: sharkFinMatL,
+      finR: sharkFinMatR,
+      sidepod: sidepodLiveryMat,
+      endplateL: rearEndplateMatL,
+      endplateR: rearEndplateMatR,
+      drs: drsFlapMat,
+    };
     const titaniumMat = new THREE.MeshStandardMaterial({ color: 0x9ea4ae, roughness: 0.3, metalness: 0.95 });
     const headrestMat = new THREE.MeshStandardMaterial({
       color: 0x22252c,
@@ -1450,13 +1570,13 @@ export class F1Cockpit {
       clearcoat: 0.9,
       clearcoatRoughness: 0.1,
     });
-    const accentGoldMat = new THREE.MeshPhysicalMaterial({
+    const accentGoldMat = (this.liveryAccentMat = new THREE.MeshPhysicalMaterial({
       color: 0xf5c542,
       roughness: 0.22,
       metalness: 0.82,
       clearcoat: 0.75,
       clearcoatRoughness: 0.12,
-    });
+    }));
     const darkIntakeMat = new THREE.MeshStandardMaterial({
       color: 0x090b0f,
       roughness: 0.92,
@@ -2494,13 +2614,13 @@ export class F1Cockpit {
 
     // Sculpted Glossy F1 Race Helmet (Strictly visible in T-Cam, hidden in Cockpit!)
     this.helmetGroup.position.set(0, 0.808, -0.19);
-    const helmetMat = new THREE.MeshPhysicalMaterial({
-      map: helmetTex,
+    const helmetMat = (this.helmetMat = new THREE.MeshPhysicalMaterial({
+      map: liveryTex.helmet,
       roughness: 0.12,
       metalness: 0.35,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
-    });
+    }));
     const helmetShell = new THREE.Mesh(new THREE.SphereGeometry(0.146, 24, 18), helmetMat);
     helmetShell.scale.set(0.95, 1.0, 1.14);
     helmetShell.castShadow = true;
@@ -2622,7 +2742,11 @@ export class F1Cockpit {
       clearcoat: 0.65,
       clearcoatRoughness: 0.18,
     });
-    const leftNutMat = new THREE.MeshStandardMaterial({ color: 0xe61018, roughness: 0.25, metalness: 0.8 });
+    const leftNutMat = (this.wheelNutMat = new THREE.MeshStandardMaterial({
+      color: 0xe61018,
+      roughness: 0.25,
+      metalness: 0.8,
+    }));
     const rightNutMat = new THREE.MeshStandardMaterial({ color: 0x1278e8, roughness: 0.25, metalness: 0.8 });
 
     const frontTireCarcassGeo = buildRoundedTireCarcassGeometry(0.36, 0.34);
@@ -3018,7 +3142,7 @@ export class F1Cockpit {
 
     // Ergonomic Alcantara-wrapped side grips, sculpted racing gloves & rear carbon shift paddles
     const gripMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.94 });
-    const gloveMat = new THREE.MeshStandardMaterial({ color: 0xd90b18, roughness: 0.68 });
+    const gloveMat = (this.gloveMat = new THREE.MeshStandardMaterial({ color: 0xd90b18, roughness: 0.68 }));
     const glovePalmMat = new THREE.MeshStandardMaterial({ color: 0x151820, roughness: 0.88 });
 
     for (const side of [-1, 1] as const) {
@@ -3225,9 +3349,10 @@ export class F1Cockpit {
     this.rearLeftTire.rotation.x = -t.wheels[2].spinAngle;
     this.rearRightTire.rotation.x = -t.wheels[3].spinAngle;
 
-    // Swap all 4 tires' Pirelli sidewall stripes whenever the compound changes
-    if (t.tires.compound !== this.sidewallCompound) {
-      this.sidewallCompound = t.tires.compound;
+    // Swap all 4 tires' Pirelli sidewall stripes whenever the compound (or wet Inters) changes
+    const sidewallKey: SidewallKey = t.weather === 'wet' ? 'inter' : t.tires.compound;
+    if (sidewallKey !== this.sidewallCompound) {
+      this.sidewallCompound = sidewallKey;
       const tex = this.getSidewallTexture(this.sidewallCompound);
       this.tireSidewallMat.map = tex;
       this.tireSidewallMat.bumpMap = tex;
@@ -3294,7 +3419,37 @@ export class F1Cockpit {
     }
   }
 
-  private getSidewallTexture(compound: TireCompound): THREE.CanvasTexture {
+  /** Repaints the whole car (nose, sidepods, shark fin, rear wing, helmet, gloves, nuts) in a team livery. */
+  public setLivery(livery: TeamLivery): void {
+    if (livery === this.livery) return;
+    this.livery = livery;
+    const p = LIVERY_PALETTES[livery];
+    const tex = this.getLiveryTextures(livery);
+    this.noseLiveryMat.map = tex.nose;
+    this.helmetMat.map = tex.helmet;
+    const d = this.liveryDecalMats;
+    d.finL.map = tex.finL;
+    d.finR.map = tex.finR;
+    d.sidepod.map = tex.sidepod;
+    d.endplateL.map = tex.endplateL;
+    d.endplateR.map = tex.endplateR;
+    d.drs.map = tex.drs;
+    this.liveryBodyMat.color.set(p.base);
+    this.liveryAccentMat.color.set(p.accent);
+    this.gloveMat.color.set(p.glove);
+    this.wheelNutMat.color.set(p.wheelNut);
+  }
+
+  private getLiveryTextures(livery: TeamLivery): LiveryTextureSet {
+    let set = this.liveryTexCache.get(livery);
+    if (!set) {
+      set = createLiveryTextureSet(LIVERY_PALETTES[livery]);
+      this.liveryTexCache.set(livery, set);
+    }
+    return set;
+  }
+
+  private getSidewallTexture(compound: SidewallKey): THREE.CanvasTexture {
     let tex = this.sidewallTexCache.get(compound);
     if (!tex) {
       tex = createPirelliSidewallTexture(COMPOUND_STRIPE_COLOR[compound]);

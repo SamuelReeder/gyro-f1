@@ -181,6 +181,11 @@ export class F1Audio {
   private scrapeFilter: BiquadFilterNode | null = null;
   private scrapeGain: GainNode | null = null;
   private nextStoneTickTime = 0;
+
+  // Wet tarmac water-spray hiss & enclosed tunnel exhaust echo (stereo ping-pong feedback delay)
+  private rainSprayFilter: BiquadFilterNode | null = null;
+  private rainSprayGain: GainNode | null = null;
+  private tunnelWetGain: GainNode | null = null;
   private nextBottomScrapeTime = 0;
   private lastImpactId = 0;
 
@@ -445,6 +450,45 @@ export class F1Audio {
     scrapeGain.gain.value = 0;
     mkLoopNoise().connect(scrapeHp).connect(scrapeFilter).connect(scrapeGain).connect(master);
 
+    // Wet tarmac water spray: broadband hiss of tires slicing standing water + rooster-tail mist
+    const rainSprayHp = ctx.createBiquadFilter();
+    rainSprayHp.type = 'highpass';
+    rainSprayHp.frequency.value = 700;
+    rainSprayHp.Q.value = 0.6;
+    const rainSprayFilter = ctx.createBiquadFilter();
+    rainSprayFilter.type = 'bandpass';
+    rainSprayFilter.frequency.value = 1800;
+    rainSprayFilter.Q.value = 0.75;
+    const rainSprayGain = ctx.createGain();
+    rainSprayGain.gain.value = 0;
+    mkLoopNoise().connect(rainSprayHp).connect(rainSprayFilter).connect(rainSprayGain).connect(master);
+
+    // Tunnel exhaust echo: 42ms stereo ping-pong feedback delay fed from the exhaust bus,
+    // damped in the loop so the concrete-wall slapback stays warm rather than metallic
+    const tunnelDelayL = ctx.createDelay(0.2);
+    tunnelDelayL.delayTime.value = 0.042;
+    const tunnelDelayR = ctx.createDelay(0.2);
+    tunnelDelayR.delayTime.value = 0.042;
+    const tunnelDampL = ctx.createBiquadFilter();
+    tunnelDampL.type = 'lowpass';
+    tunnelDampL.frequency.value = 2600;
+    const tunnelDampR = ctx.createBiquadFilter();
+    tunnelDampR.type = 'lowpass';
+    tunnelDampR.frequency.value = 2600;
+    const tunnelFbL = ctx.createGain();
+    tunnelFbL.gain.value = 0.42;
+    const tunnelFbR = ctx.createGain();
+    tunnelFbR.gain.value = 0.42;
+    const tunnelMerger = ctx.createChannelMerger(2);
+    const tunnelWetGain = ctx.createGain();
+    tunnelWetGain.gain.value = 0;
+    engineGain.connect(tunnelDelayL);
+    tunnelDelayL.connect(tunnelDampL).connect(tunnelFbL).connect(tunnelDelayR);
+    tunnelDelayR.connect(tunnelDampR).connect(tunnelFbR).connect(tunnelDelayL);
+    tunnelDelayL.connect(tunnelMerger, 0, 0);
+    tunnelDelayR.connect(tunnelMerger, 0, 1);
+    tunnelMerger.connect(tunnelWetGain).connect(master);
+
     // Start all continuous sources synchronously
     oscBankA.start();
     oscBankB.start();
@@ -483,6 +527,9 @@ export class F1Audio {
     this.gravelGain = gravelGain;
     this.scrapeFilter = scrapeFilter;
     this.scrapeGain = scrapeGain;
+    this.rainSprayFilter = rainSprayFilter;
+    this.rainSprayGain = rainSprayGain;
+    this.tunnelWetGain = tunnelWetGain;
     this.initialized = true;
   }
 
@@ -947,5 +994,14 @@ export class F1Audio {
     } else if (speedKmh <= 240) {
       this.nextBottomScrapeTime = 0;
     }
+
+    // --- 9. Wet Tarmac Water-Spray Hiss (rises smoothly above 15 km/h) ---
+    const sprayNorm = t.weather === 'wet' ? clamp((speedMs - 15 / 3.6) / 80, 0, 1) : 0;
+    this.rainSprayFilter!.frequency.setTargetAtTime(1300 + sprayNorm * 2600, now, 0.08);
+    this.rainSprayGain!.gain.setTargetAtTime(Math.pow(sprayNorm, 0.8) * 0.2, now, 0.08);
+
+    // --- 10. Enclosed Tunnel Exhaust Echo (Monaco tunnel concrete-wall slapback) ---
+    const inTunnel = !!(t.trackSample as { isTunnel?: boolean } | undefined)?.isTunnel;
+    this.tunnelWetGain!.gain.setTargetAtTime(inTunnel ? 0.34 : 0, now, 0.12);
   }
 }
