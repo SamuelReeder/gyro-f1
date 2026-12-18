@@ -218,6 +218,7 @@ body,
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: rgba(241, 245, 249, 0.68);
 }
 
@@ -729,6 +730,15 @@ body,
   background: linear-gradient(180deg, #ce1126 0% 50%, #ffffff 50% 100%);
 }
 
+.track-flag.gb {
+  background: linear-gradient(180deg, #012169 0% 33%, #ffffff 33% 66%, #c8102e 66% 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32); /* keeps the navy band legible on the dark card */
+}
+
+.track-btn.wide {
+  grid-column: 1 / -1;
+}
+
 .track-btn strong {
   display: block;
   font-size: 10.5px;
@@ -742,6 +752,15 @@ body,
   font-size: 9.5px;
   color: var(--muted);
   margin-top: 1px;
+}
+
+.track-btn .track-length {
+  margin: 0 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid var(--stroke);
+  border-radius: 99px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .track-btn.active {
@@ -1260,6 +1279,16 @@ body,
 
 .sector-delta:empty {
   display: none;
+}
+
+/* --- Pit Wall Car Setup (Aero / Brake Bias / Diff Lock) --- */
+.setup-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--stroke);
 }
 
 /* --- Pit Wall Lap History & Speed Trap --- */

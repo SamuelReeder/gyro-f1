@@ -210,6 +210,14 @@
                       <span>Monte Carlo</span>
                     </div>
                   </button>
+                  <button class="track-btn wide" data-track="silverstone">
+                    <span class="track-flag gb"></span>
+                    <div>
+                      <strong>SILVERSTONE GP</strong>
+                      <span>Great Britain</span>
+                    </div>
+                    <span class="track-length mono">5.89 KM</span>
+                  </button>
                 </div>
 
                 <div class="livery-block">
@@ -350,6 +358,25 @@
                   <label>Tilt Range <span id="val-pitch" class="mono">18°</span></label>
                   <input type="range" id="rng-pitch" min="10" max="30" step="1" value="18" />
                 </div>
+
+                <section class="setup-block" aria-label="Car setup">
+                  <div class="seg-row">
+                    <span class="seg-label">AERO</span>
+                    <div class="seg-group">
+                      <button class="seg-btn" data-aero="low">LOW</button>
+                      <button class="seg-btn active" data-aero="balanced">BAL</button>
+                      <button class="seg-btn" data-aero="high">HIGH</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <label for="rng-brake-bias">BRAKE BIAS <span id="val-brake-bias" class="mono">56%</span></label>
+                    <input type="range" id="rng-brake-bias" min="50" max="64" step="1" value="56" />
+                  </div>
+                  <div class="setting-row">
+                    <label for="rng-diff-lock">DIFF LOCK <span id="val-diff-lock" class="mono">65%</span></label>
+                    <input type="range" id="rng-diff-lock" min="50" max="90" step="1" value="65" />
+                  </div>
+                </section>
               </div>
 
               <div class="drawer-col">
@@ -369,6 +396,11 @@
                   <button class="track-btn" data-track="monaco">
                     <span class="track-flag mc"></span>
                     <strong>MONACO</strong>
+                  </button>
+                  <button class="track-btn wide" data-track="silverstone">
+                    <span class="track-flag gb"></span>
+                    <strong>SILVERSTONE GP</strong>
+                    <span class="track-length mono">5.89 KM</span>
                   </button>
                 </div>
 
