@@ -169,6 +169,15 @@
           <div id="hud-toast" class="hud-toast"></div>
         </div>
 
+        <!-- F1 TV Instant Replay Broadcast Bar (hidden until Replay is active) -->
+        <div id="replay-bar" class="replay-bar hidden" aria-label="TV Replay controls">
+          <span class="replay-tag">F1 TV REPLAY</span>
+          <button id="btn-replay-pause" class="replay-btn">PAUSE</button>
+          <button id="btn-replay-speed" class="replay-btn mono">1.0x</button>
+          <div class="replay-track"><div id="bar-replay" class="replay-fill"></div></div>
+          <button id="btn-replay-exit" class="replay-btn exit">EXIT</button>
+        </div>
+
         <!-- Sleek Motorsport Launch Overlay -->
         <div id="start-overlay">
           <div class="start-card">
@@ -210,13 +219,19 @@
                       <span>Monte Carlo</span>
                     </div>
                   </button>
-                  <button class="track-btn wide" data-track="silverstone">
+                  <button class="track-btn" data-track="silverstone">
                     <span class="track-flag gb"></span>
                     <div>
-                      <strong>SILVERSTONE GP</strong>
-                      <span>Great Britain</span>
+                      <strong>SILVERSTONE</strong>
+                      <span>UK · 5.89 km</span>
                     </div>
-                    <span class="track-length mono">5.89 KM</span>
+                  </button>
+                  <button class="track-btn" data-track="suzuka">
+                    <span class="track-flag jp"></span>
+                    <div>
+                      <strong>SUZUKA</strong>
+                      <span>Japan · 5.81 km</span>
+                    </div>
                   </button>
                 </div>
 
@@ -295,6 +310,7 @@
                 <h2>PIT WALL · SETUP &amp; CONTROLS</h2>
               </div>
               <div class="drawer-quick">
+                <button id="btn-replay" class="ghost-btn compact">Replay</button>
                 <button id="btn-flip" class="ghost-btn compact">Flip</button>
                 <button id="btn-reset" class="ghost-btn compact">Reset Car</button>
                 <button id="btn-close-settings" class="primary-mini">RESUME</button>
@@ -397,10 +413,13 @@
                     <span class="track-flag mc"></span>
                     <strong>MONACO</strong>
                   </button>
-                  <button class="track-btn wide" data-track="silverstone">
+                  <button class="track-btn" data-track="silverstone">
                     <span class="track-flag gb"></span>
-                    <strong>SILVERSTONE GP</strong>
-                    <span class="track-length mono">5.89 KM</span>
+                    <strong>SILVERSTONE</strong>
+                  </button>
+                  <button class="track-btn" data-track="suzuka">
+                    <span class="track-flag jp"></span>
+                    <strong>SUZUKA</strong>
                   </button>
                 </div>
 

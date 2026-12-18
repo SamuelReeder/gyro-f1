@@ -8,6 +8,8 @@ import { F1Audio } from './sim/F1Audio';
 import { buildCircuitScene, BuiltTrackScene } from './render/TrackBuilder';
 import { F1Cockpit, TeamLivery } from './render/F1Cockpit';
 import { CameraDirector, ExtendedCameraMode } from './render/CameraDirector';
+import { ReplayFrame, ReplaySystem } from './render/ReplaySystem';
+import { VisorInput, VisorOverlay } from './render/VisorOverlay';
 import { RainManager } from './render/RainManager';
 import { VFXManager } from './render/VFXManager';
 import { AtmosphereManager, TimeOfDay } from './render/AtmosphereManager';
@@ -119,11 +121,18 @@ const cameraRig = new THREE.Group();
 cameraRig.add(camera);
 cockpit.root.add(cameraRig);
 const cameraDirector = new CameraDirector(camera, cameraRig);
+const replay = new ReplaySystem();
 
 let lastProcessedImpactId = 0;
 
 // --- DOM Elements ---
 const landscapeStage = document.getElementById('landscape-stage')!;
+const visor = new VisorOverlay(landscapeStage);
+const elReplayBar = document.getElementById('replay-bar')!;
+const btnReplayPause = document.getElementById('btn-replay-pause')!;
+const btnReplaySpeed = document.getElementById('btn-replay-speed')!;
+const btnReplayExit = document.getElementById('btn-replay-exit')!;
+const elBarReplay = document.getElementById('bar-replay') as HTMLDivElement;
 const startOverlay = document.getElementById('start-overlay')!;
 const hudRoot = document.getElementById('hud-root')!;
 const touchPedalsEl = document.getElementById('touch-pedals')!;
@@ -1115,8 +1124,51 @@ document.getElementById('btn-recal')!.addEventListener('click', () => {
 });
 
 document.getElementById('btn-reset')!.addEventListener('click', () => {
+  replay.clear();
+  visor.reset();
   physics.resetToNearestTrack();
   showToast('RESET ON TRACK');
+});
+
+function syncReplayUi(): void {
+  const active = replay.isActive();
+  elReplayBar.classList.toggle('hidden', !active);
+  hudRoot.classList.toggle('replay-active', active);
+  btnReplayPause.textContent = replay.isPaused() ? 'PLAY' : 'PAUSE';
+  btnReplaySpeed.textContent = `${replay.getSpeed().toFixed(2).replace(/\.00$/, '.0')}x`;
+}
+
+function startReplaySession(): void {
+  if (!replay.startReplay()) {
+    showToast('DRIVE A FEW SECONDS FIRST FOR REPLAY');
+    return;
+  }
+  settingsDrawer.classList.add('drawer-hidden');
+  visor.reset();
+  syncReplayUi();
+}
+
+function exitReplaySession(): void {
+  if (!replay.isActive()) return;
+  replay.stopReplay();
+  syncReplayUi();
+}
+
+document.getElementById('btn-replay')!.addEventListener('click', startReplaySession);
+btnReplayPause.addEventListener('click', () => {
+  replay.togglePause();
+  syncReplayUi();
+});
+btnReplaySpeed.addEventListener('click', () => {
+  replay.cycleSpeed();
+  syncReplayUi();
+});
+btnReplayExit.addEventListener('click', exitReplaySession);
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyR' && running && !e.repeat) {
+    if (replay.isActive()) exitReplaySession();
+    else startReplaySession();
+  }
 });
 
 elTerminalPill.addEventListener('click', (e) => {
@@ -1178,6 +1230,7 @@ function processImpact(d: CarDamageState, yaw: number, speedMs: number): void {
   });
 
   cameraDirector.triggerImpactShake(imp.severity);
+  visor.triggerImpact(imp.severity);
   rumbleCrash(imp.severity);
 
   const parts = imp.detachedParts;
@@ -1272,12 +1325,56 @@ function updateTowPill(slipstream: number, speedKmh: number): void {
 let lastFrameTime = performance.now();
 let physicsAccum = 0;
 const PHYSICS_DT = 1 / 240;
+let prevNearestRivalDist = Infinity;
+
+const replaySample: ReplayFrame = {
+  x: 0,
+  y: 0,
+  z: 0,
+  heading: 0,
+  pitch: 0,
+  roll: 0,
+  speed: 0,
+  steerAngle: 0,
+  rpm: 0,
+  gear: 1,
+  drsActive: false,
+  ersActive: false,
+  brakeLight: false,
+};
+
+const visorInput: VisorInput = {
+  speedKmh: 0,
+  latG: 0,
+  brakeG: 0,
+  isWet: false,
+  cameraMode: 'tcam',
+  drsActive: false,
+  ersActive: false,
+  kerbVibration: 0,
+};
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
 
   const frameDt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
   lastFrameTime = now;
+
+  // TV Broadcast Instant Replay Mode
+  if (replay.isActive()) {
+    const rf = replay.updatePlayback(frameDt, camera, circuit);
+    if (!rf) {
+      exitReplaySession();
+    } else {
+      cockpit.root.position.set(rf.x, rf.y, rf.z);
+      cockpit.root.rotation.order = 'YXZ';
+      cockpit.root.rotation.set(rf.pitch, rf.heading, rf.roll);
+      atmosphere.followCar(rf.x, rf.y, rf.z);
+      elBarReplay.style.width = `${(replay.getProgress() * 100).toFixed(1)}%`;
+      renderer.render(scene, camera);
+      return;
+    }
+  }
 
   const ctrl = gyro.update(frameDt);
   const pad = gamepad.update(frameDt);
@@ -1400,11 +1497,58 @@ function animate(now: number): void {
 
   cameraDirector.update(t, drive.steer, ctrl.horizonRollRad, cockpit.gradePitch, frameDt);
 
+  // Record 30 Hz ring buffer for 15-second F1 TV Instant Replay
+  if (simActive && !startLightsActive) {
+    replaySample.x = t.x;
+    replaySample.y = t.y;
+    replaySample.z = t.z;
+    replaySample.heading = t.yaw;
+    replaySample.pitch = cockpit.gradePitch;
+    replaySample.roll = 0;
+    replaySample.speed = t.speedMs;
+    replaySample.steerAngle = drive.steer * 0.45;
+    replaySample.rpm = t.rpm;
+    replaySample.gear = t.gear;
+    replaySample.drsActive = t.drsActive;
+    replaySample.ersActive = t.ers.overtakeActive;
+    replaySample.brakeLight = t.brakeApplied > 0.15;
+    replay.record(frameDt, replaySample);
+  }
+
+  // Helmet Visor Raindrops & High-Speed Peripheral Warp
+  visorInput.speedKmh = t.speedKmh;
+  visorInput.latG = t.gLat;
+  visorInput.brakeG = Math.max(0, -t.gLong);
+  visorInput.isWet = physics.settings.weather === 'wet' && !inTunnel;
+  visorInput.cameraMode = cameraDirector.mode;
+  visorInput.drsActive = t.drsActive;
+  visorInput.ersActive = t.ers.overtakeActive;
+  visorInput.kerbVibration = t.kerbVibration;
+  visor.update(frameDt, visorInput);
+
   // Keep sky dome & real-time sun shadow frustum centered on the car!
   atmosphere.followCar(t.x, t.y, t.z);
 
   if (running) {
     audio.update(t);
+
+    // Rival Doppler flyby & start/finish grandstand crowd ambience
+    let minRivalDist = Infinity;
+    for (let i = 0; i < aiDots.length; i++) {
+      const d = Math.hypot(aiDots[i].x - t.x, aiDots[i].z - t.z);
+      if (d < minRivalDist) minRivalDist = d;
+    }
+    const closingSpeed =
+      Number.isFinite(minRivalDist) && Number.isFinite(prevNearestRivalDist)
+        ? (prevNearestRivalDist - minRivalDist) / frameDt
+        : 0;
+    prevNearestRivalDist = minRivalDist;
+    audio.updateRivalFlyby(minRivalDist, closingSpeed, 0.78);
+
+    const p = t.trackSample.progress;
+    const distStart = Math.min(p, 1 - p);
+    const crowdNear = Math.max(0, 1 - distStart / 0.08);
+    audio.updateCrowdAmbience(crowdNear, t.speedKmh);
 
     elCorner.textContent = t.trackSample.cornerName;
     elLap.textContent = String(lapNumber);

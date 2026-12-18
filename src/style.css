@@ -1356,3 +1356,74 @@ body,
 .lap-row.invalid {
   opacity: 0.5;
 }
+
+/* --- Japan Flag Accent & F1 TV Replay Bar --- */
+.track-flag.jp {
+  background: radial-gradient(circle, #bc002d 0 42%, #ffffff 46% 100%);
+}
+
+#hud-root.replay-active {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.replay-bar {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  background: rgba(8, 11, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f8fafc;
+}
+
+.replay-bar.hidden {
+  display: none;
+}
+
+.replay-tag {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ff443a;
+  padding-right: 4px;
+}
+
+.replay-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.replay-btn.exit {
+  background: var(--red);
+  border-color: var(--red);
+}
+
+.replay-track {
+  width: 96px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.replay-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #ff443a, #ffd166);
+}
