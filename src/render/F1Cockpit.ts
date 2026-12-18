@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CarTelemetry } from '../sim/F1Physics';
+import type { TireCompound } from '../sim/TireERSModel';
 import { DETACH_THRESHOLD, WHEEL_DETACH_THRESHOLD } from '../sim/DamageModel';
 
 /** Nose cone damage at which the whole front wing assembly snaps off. */
@@ -499,7 +500,14 @@ function createTireTreadTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createPirelliSidewallTexture(): THREE.CanvasTexture {
+/** Pirelli compound sidewall stripe colours (Soft RED / Medium YELLOW / Hard WHITE). */
+const COMPOUND_STRIPE_COLOR: Record<TireCompound, string> = {
+  soft: '#ef1a22',
+  medium: '#facc15',
+  hard: '#f2f5fa',
+};
+
+function createPirelliSidewallTexture(stripeColor: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
@@ -525,8 +533,8 @@ function createPirelliSidewallTexture(): THREE.CanvasTexture {
   ctx.arc(cx, cy, 178, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Iconic Pirelli Soft RED circular arcs (2 opposing high-contrast segments)
-  ctx.strokeStyle = '#f01822';
+  // Iconic Pirelli compound-coloured circular arcs (2 opposing high-contrast segments)
+  ctx.strokeStyle = stripeColor;
   ctx.lineWidth = 22;
   ctx.lineCap = 'butt';
   ctx.beginPath();
@@ -1355,6 +1363,11 @@ export class F1Cockpit {
   private readonly oledCtx: CanvasRenderingContext2D;
   private readonly oledTex: THREE.CanvasTexture;
   private lastOledDraw = 0;
+
+  // Pirelli compound sidewalls: lazily cached per compound, swapped on the shared sidewall material
+  private readonly sidewallTexCache = new Map<TireCompound, THREE.CanvasTexture>();
+  private readonly tireSidewallMat: THREE.MeshStandardMaterial;
+  private sidewallCompound: TireCompound = 'soft';
 
   // Front lockup tire smoke pool (world space)
   public readonly smokeGroup = new THREE.Group();
@@ -2584,7 +2597,7 @@ export class F1Cockpit {
     // 9. Rounded-Shoulder 18" Pirelli Slicks (LatheGeometry), Brakes & Suspension
     // =========================================================================
     const treadTex = createTireTreadTexture();
-    const sidewallTex = createPirelliSidewallTexture();
+    const sidewallTex = this.getSidewallTexture(this.sidewallCompound);
     const tireTreadMat = new THREE.MeshStandardMaterial({
       map: treadTex,
       roughness: 0.76,
@@ -2593,14 +2606,14 @@ export class F1Cockpit {
       bumpScale: 0.18,
       roughnessMap: grainTex,
     });
-    const tireSidewallMat = new THREE.MeshStandardMaterial({
+    const tireSidewallMat = (this.tireSidewallMat = new THREE.MeshStandardMaterial({
       map: sidewallTex,
       roughness: 0.56,
       metalness: 0.12,
       transparent: true,
       bumpMap: sidewallTex, // moulded ribs & raised PIRELLI / P ZERO lettering
       bumpScale: 0.08,
-    });
+    }));
     const wheelCoverMat = new THREE.MeshPhysicalMaterial({
       map: carbonTex,
       color: 0x1a1e28,
@@ -2639,7 +2652,7 @@ export class F1Cockpit {
       carcass.receiveShadow = true;
       targetGroup.add(carcass);
 
-      // 2. Crisp Pirelli Soft RED / P ZERO sidewall decals (outboard & inboard)
+      // 2. Crisp Pirelli compound-coloured / P ZERO sidewall decals (outboard & inboard)
       const sideOuter = new THREE.Mesh(sidewallDiscGeo, tireSidewallMat);
       sideOuter.position.x = side * (hw * 0.995);
       sideOuter.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
@@ -3186,7 +3199,8 @@ export class F1Cockpit {
     t: CarTelemetry,
     visualWheelAngleDeg: number,
     dt: number,
-    nowMs: number
+    nowMs: number,
+    deltaSec?: number | null
   ): void {
     this.root.position.set(t.x, t.y, t.z);
     this.root.rotation.set(0, t.yaw, 0, 'YXZ');
@@ -3210,6 +3224,15 @@ export class F1Cockpit {
     this.frontRightTire.rotation.x = -t.wheels[1].spinAngle;
     this.rearLeftTire.rotation.x = -t.wheels[2].spinAngle;
     this.rearRightTire.rotation.x = -t.wheels[3].spinAngle;
+
+    // Swap all 4 tires' Pirelli sidewall stripes whenever the compound changes
+    if (t.tires.compound !== this.sidewallCompound) {
+      this.sidewallCompound = t.tires.compound;
+      const tex = this.getSidewallTexture(this.sidewallCompound);
+      this.tireSidewallMat.map = tex;
+      this.tireSidewallMat.bumpMap = tex;
+      this.tireSidewallMat.needsUpdate = true;
+    }
 
     // Animate 2026 Rear Wing DRS Flap (smoothly tilts flat when t.drsActive === true!)
     const targetDrs = t.drsActive ? 1 : 0;
@@ -3267,8 +3290,17 @@ export class F1Cockpit {
 
     if (nowMs - this.lastOledDraw > 32) {
       this.lastOledDraw = nowMs;
-      this.drawOledDash(t, visualWheelAngleDeg);
+      this.drawOledDash(t, visualWheelAngleDeg, deltaSec);
     }
+  }
+
+  private getSidewallTexture(compound: TireCompound): THREE.CanvasTexture {
+    let tex = this.sidewallTexCache.get(compound);
+    if (!tex) {
+      tex = createPirelliSidewallTexture(COMPOUND_STRIPE_COLOR[compound]);
+      this.sidewallTexCache.set(compound, tex);
+    }
+    return tex;
   }
 
   /** Bent camber/toe + sag on a damaged front corner; the whole wheel assembly detaches at tether failure. */
@@ -3345,7 +3377,7 @@ export class F1Cockpit {
     }
   }
 
-  private drawOledDash(t: CarTelemetry, wheelAngleDeg: number): void {
+  private drawOledDash(t: CarTelemetry, wheelAngleDeg: number, deltaSec?: number | null): void {
     const ctx = this.oledCtx;
     const w = 512;
     const h = 256;
@@ -3399,6 +3431,18 @@ export class F1Cockpit {
       ctx.fillText(gearStr, w * 0.5, 132);
     }
 
+    // Top row: compound + average tire temp (left of gear) and live PB delta (right of gear)
+    const temps = t.tires.tempC;
+    const avgTemp = (temps[0] + temps[1] + temps[2] + temps[3]) * 0.25;
+    ctx.font = '800 22px ui-monospace, monospace';
+    ctx.fillStyle =
+      avgTemp < 72 ? '#3c8dff' : avgTemp < 80 ? '#52c4ff' : avgTemp <= 110 ? '#18e066' : avgTemp <= 118 ? '#ffbe26' : '#ff4a1f';
+    ctx.fillText(`${t.tires.compound[0].toUpperCase()} ${Math.round(avgTemp)}°C`, 168, 52);
+    if (deltaSec != null && Number.isFinite(deltaSec)) {
+      ctx.fillStyle = deltaSec <= 0 ? '#18e066' : '#ff3838';
+      ctx.fillText(`${deltaSec < 0 ? '-' : '+'}${Math.abs(deltaSec).toFixed(2)}s`, w - 168, 52);
+    }
+
     // Left: Speed + RPM
     ctx.textAlign = 'left';
     ctx.fillStyle = '#9aa6b8';
@@ -3449,18 +3493,45 @@ export class F1Cockpit {
       ctx.fillText(`${Math.abs(t.gLat).toFixed(1)}G LAT`, w - 24, 174);
     }
 
+    // ERS MGU-K battery bar (cyan; bright gold OVERTAKE glow while deploying, green while harvesting)
+    const ers = t.ers;
+    const batt = Math.max(0, Math.min(1, ers.battery));
+    const ersColor = ers.overtakeActive ? '#ffd23f' : ers.harvesting ? '#18e066' : batt < 0.25 ? '#ffbe26' : '#22d3ee';
+    ctx.fillStyle = '#1b2029';
+    ctx.fillRect(24, 196, 464, 16);
+    ctx.save();
+    if (ers.overtakeActive) {
+      ctx.shadowColor = '#ffd23f';
+      ctx.shadowBlur = 14;
+    }
+    ctx.fillStyle = ersColor;
+    ctx.fillRect(24, 196, Math.round(batt * 464), 16);
+    ctx.restore();
+    ctx.textAlign = 'center';
+    ctx.font = '900 14px system-ui, sans-serif';
+    const ersLabel = ers.overtakeActive ? 'OVERTAKE' : ers.harvesting ? 'HARVEST' : 'ERS';
+    const ersTxt = `${ersLabel} ${Math.round(batt * 100)}%`;
+    ctx.strokeStyle = '#07090d';
+    ctx.lineWidth = 3;
+    ctx.strokeText(ersTxt, w * 0.5, 205);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(ersTxt, w * 0.5, 205);
+    ctx.strokeStyle = ers.overtakeActive ? '#ffd23f' : '#2c3442';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(24, 196, 464, 16);
+
     // Bottom split Brake/Throttle bars
     ctx.fillStyle = '#1b2029';
-    ctx.fillRect(24, 212, 220, 22);
-    ctx.fillRect(268, 212, 220, 22);
+    ctx.fillRect(24, 220, 220, 16);
+    ctx.fillRect(268, 220, 220, 16);
 
     const brkW = Math.round(t.brakeApplied * 220);
     ctx.fillStyle = '#ff2c36';
-    ctx.fillRect(24 + (220 - brkW), 212, brkW, 22);
+    ctx.fillRect(24 + (220 - brkW), 220, brkW, 16);
 
     const thrW = Math.round(t.throttleApplied * 220);
     ctx.fillStyle = '#18e066';
-    ctx.fillRect(268, 212, thrW, 22);
+    ctx.fillRect(268, 220, thrW, 16);
 
     this.oledTex.needsUpdate = true;
   }
