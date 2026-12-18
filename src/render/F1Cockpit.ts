@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { CarTelemetry } from '../sim/F1Physics';
+import { DETACH_THRESHOLD, WHEEL_DETACH_THRESHOLD } from '../sim/DamageModel';
+
+/** Nose cone damage at which the whole front wing assembly snaps off. */
+const NOSE_DETACH_THRESHOLD = 0.78;
 
 export type CameraMode = 'tcam' | 'cockpit';
 
@@ -1175,6 +1179,36 @@ function buildWingElementGeometry(spec: WingElementSpec): THREE.BufferGeometry {
 }
 
 /**
+ * Splits an indexed geometry into two geometries (sharing vertex attributes) by triangle centroid,
+ * so one procedural mesh can be broken into independently animated damage pieces with identical UVs.
+ */
+function splitGeometryByCentroid(
+  geo: THREE.BufferGeometry,
+  pickFirst: (cx: number, cy: number, cz: number) => boolean
+): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const pos = geo.getAttribute('position');
+  const index = geo.getIndex()!;
+  const first: number[] = [];
+  const second: number[] = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i);
+    const b = index.getX(i + 1);
+    const c = index.getX(i + 2);
+    const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
+    const cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+    const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
+    (pickFirst(cx, cy, cz) ? first : second).push(a, b, c);
+  }
+  const make = (ids: number[]): THREE.BufferGeometry => {
+    const g = new THREE.BufferGeometry();
+    for (const name of Object.keys(geo.attributes)) g.setAttribute(name, geo.getAttribute(name));
+    g.setIndex(ids);
+    return g;
+  };
+  return [make(first), make(second)];
+}
+
+/**
  * Builds a streamlined teardrop-section aerodynamic carbon suspension wishbone/pushrod/pylon
  * connecting exact 3D points p1 -> p2 with zero BoxGeometry edges.
  */
@@ -1277,6 +1311,13 @@ export class F1Cockpit {
   private readonly helmetGroup = new THREE.Group();
   private readonly wheelPivot = new THREE.Group();
   private readonly drsFlapPivot = new THREE.Group();
+
+  // Crash-damage breakable assemblies (all transforms are recomputed from t.damage every frame)
+  private readonly noseTipGroup = new THREE.Group(); // nose tip + whole front wing assembly
+  private readonly noseStub = new THREE.Group(); // jagged crash-structure stub exposed when the nose snaps
+  private readonly frontWingLeftGroup = new THREE.Group();
+  private readonly frontWingRightGroup = new THREE.Group();
+  private readonly rearWingGroup = new THREE.Group();
 
   private readonly frontLeftPivot = new THREE.Group();
   private readonly frontRightPivot = new THREE.Group();
@@ -1444,10 +1485,65 @@ export class F1Cockpit {
       uvMode: 'top-planar',
       planarHalfW: 0.36,
     });
-    const noseMonocoque = new THREE.Mesh(noseMonocoqueGeo, noseLiveryMat);
+    // Breakable nose tip (z < -3.05 station) vs fixed survival-cell body, split with identical UVs
+    const [noseTipGeo, noseBodyGeo] = splitGeometryByCentroid(noseMonocoqueGeo, (_x, _y, z) => z < -3.05);
+    const noseMonocoque = new THREE.Mesh(noseBodyGeo, noseLiveryMat);
     noseMonocoque.castShadow = true;
     noseMonocoque.receiveShadow = true;
     this.chassisTiltGroup.add(noseMonocoque);
+
+    this.noseTipGroup.position.set(0, 0.268, -3.05);
+    this.chassisTiltGroup.add(this.noseTipGroup);
+    const noseTip = new THREE.Mesh(noseTipGeo, noseLiveryMat);
+    noseTip.castShadow = true;
+    this.noseTipGroup.attach(noseTip);
+
+    // Jagged exposed carbon crash-structure stub (hidden until the nose cone detaches)
+    const stubMat = new THREE.MeshStandardMaterial({
+      color: 0x14161b,
+      roughness: 0.88,
+      metalness: 0.15,
+      side: THREE.DoubleSide,
+    });
+    const jag = (i: number): number => {
+      const v = Math.sin(i * 12.9898 + 4.1) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const stubShape = new THREE.Shape();
+    const stubPts = 26;
+    for (let i = 0; i < stubPts; i++) {
+      const th = (i / stubPts) * Math.PI * 2;
+      const r = i % 2 === 0 ? 0.97 : 0.62 + jag(i) * 0.25;
+      const px = Math.cos(th) * 0.158 * r;
+      const py = Math.sin(th) * (Math.sin(th) >= 0 ? 0.095 : 0.068) * r;
+      if (i === 0) stubShape.moveTo(px, py);
+      else stubShape.lineTo(px, py);
+    }
+    stubShape.closePath();
+    const stubCap = new THREE.Mesh(new THREE.ShapeGeometry(stubShape), stubMat);
+    this.noseStub.add(stubCap);
+    const crashCoreGeo = new THREE.CylinderGeometry(0.055, 0.075, 0.09, 9, 1, true);
+    crashCoreGeo.rotateX(Math.PI / 2);
+    const crashCore = new THREE.Mesh(crashCoreGeo, stubMat);
+    crashCore.position.z = -0.04;
+    this.noseStub.add(crashCore);
+    const shardGeo = new THREE.TetrahedronGeometry(0.03);
+    for (let i = 0; i < 9; i++) {
+      const th = (i / 9) * Math.PI * 2 + jag(i + 40) * 0.4;
+      const shard = new THREE.Mesh(shardGeo, i % 3 === 0 ? noseLiveryMat : stubMat);
+      const len = 0.9 + jag(i + 70) * 2.2;
+      shard.scale.set(0.7, 0.5, len);
+      shard.position.set(
+        Math.cos(th) * 0.14,
+        Math.sin(th) * (Math.sin(th) >= 0 ? 0.085 : 0.06),
+        -0.012 * len
+      );
+      shard.rotation.set(jag(i + 90) * 0.6, jag(i + 120) * 0.6, th);
+      this.noseStub.add(shard);
+    }
+    this.noseStub.position.set(0, 0.268, -3.05);
+    this.noseStub.visible = false;
+    this.chassisTiltGroup.add(this.noseStub);
 
     // Sleek carbon nose pitot sensor mast
     const pitotBase = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.008, 0.095, 8), glossyCarbonMat);
@@ -1468,7 +1564,7 @@ export class F1Cockpit {
     const noseProbeTip = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0048, 0.014, 8), accentGoldMat);
     noseProbeTip.rotation.x = -Math.PI / 2;
     noseProbeTip.position.set(0, 0.207, -3.69);
-    this.chassisTiltGroup.add(noseFairing, noseProbe, noseProbeTip);
+    for (const part of [noseFairing, noseProbe, noseProbeTip]) this.noseTipGroup.attach(part);
 
     // Under-nose ride-height laser sensor mast + housing + red emitter lens
     const laserMast = buildTeardropStrut(
@@ -1998,9 +2094,20 @@ export class F1Cockpit {
       zCenter: -3.46,
       zSweep: 0.18,
     });
-    const fwMain = new THREE.Mesh(fwMainGeo, glossyCarbonMat);
-    fwMain.castShadow = true;
-    this.chassisTiltGroup.add(fwMain);
+    // Left/right wing halves hinge at their inboard roots so each side can bend or break off on its own
+    this.frontWingLeftGroup.position.set(-0.1, 0.13 - 0.268, -3.4 + 3.05);
+    this.frontWingRightGroup.position.set(0.1, 0.13 - 0.268, -3.4 + 3.05);
+    this.noseTipGroup.add(this.frontWingLeftGroup, this.frontWingRightGroup);
+    const sideGroup = (side: -1 | 1): THREE.Group => (side === -1 ? this.frontWingLeftGroup : this.frontWingRightGroup);
+    const addWingHalves = (geo: THREE.BufferGeometry, mat: THREE.Material): void => {
+      const [leftGeo, rightGeo] = splitGeometryByCentroid(geo, (x) => x < 0);
+      for (const [g, side] of [[leftGeo, -1], [rightGeo, 1]] as const) {
+        const half = new THREE.Mesh(g, mat);
+        half.castShadow = true;
+        sideGroup(side).attach(half);
+      }
+    };
+    addWingHalves(fwMainGeo, glossyCarbonMat);
 
     const fwFlap1Geo = buildWingElementGeometry({
       halfSpan: 0.92,
@@ -2017,9 +2124,7 @@ export class F1Cockpit {
       zCenter: -3.27,
       zSweep: 0.16,
     });
-    const fwFlap1 = new THREE.Mesh(fwFlap1Geo, liveryRedMat);
-    fwFlap1.castShadow = true;
-    this.chassisTiltGroup.add(fwFlap1);
+    addWingHalves(fwFlap1Geo, liveryRedMat);
 
     const fwFlap2Geo = buildWingElementGeometry({
       halfSpan: 0.90,
@@ -2036,9 +2141,7 @@ export class F1Cockpit {
       zCenter: -3.14,
       zSweep: 0.14,
     });
-    const fwFlap2 = new THREE.Mesh(fwFlap2Geo, accentWhiteMat);
-    fwFlap2.castShadow = true;
-    this.chassisTiltGroup.add(fwFlap2);
+    addWingHalves(fwFlap2Geo, accentWhiteMat);
 
     // Twin sleek curved nose-to-mainplane mounting pylons + curved endplates + footplates
     for (const side of [-1, 1] as const) {
@@ -2049,7 +2152,7 @@ export class F1Cockpit {
         0.016,
         glossyCarbonMat
       );
-      this.chassisTiltGroup.add(pylon);
+      this.noseTipGroup.attach(pylon);
 
       // Slot-gap separator brackets
       for (const sx of [0.34, 0.66]) {
@@ -2060,7 +2163,7 @@ export class F1Cockpit {
           0.008,
           accentGoldMat
         );
-        this.chassisTiltGroup.add(sep);
+        sideGroup(side).attach(sep);
       }
 
       // Sculpted Curved Front Wing Endplate (2026 swept S-curve silhouette)
@@ -2087,7 +2190,7 @@ export class F1Cockpit {
       endplate.position.set(side * 0.945, 0.11, -3.40);
       endplate.rotation.z = side * -0.14; // Modern outward-curled 2026 endplate flair!
       endplate.castShadow = true;
-      this.chassisTiltGroup.add(endplate);
+      sideGroup(side).attach(endplate);
 
       // Curved outer diveplane + footplate lip
       const diveCurve = new THREE.CatmullRomCurve3([
@@ -2096,7 +2199,7 @@ export class F1Cockpit {
         new THREE.Vector3(side * 0.985, 0.275, -3.00),
       ]);
       const diveplane = new THREE.Mesh(new THREE.TubeGeometry(diveCurve, 10, 0.011, 4, false), accentGoldMat);
-      this.chassisTiltGroup.add(diveplane);
+      sideGroup(side).attach(diveplane);
     }
 
     // =========================================================================
@@ -2116,9 +2219,12 @@ export class F1Cockpit {
       zCenter: 1.80,
       zSweep: 0.03,
     });
+    // Whole rear wing assembly pivots at the swan-neck base so impacts can tilt/twist it
+    this.rearWingGroup.position.set(0, 0.52, 1.62);
+    this.chassisTiltGroup.add(this.rearWingGroup);
     const rwMain = new THREE.Mesh(rwMainGeo, glossyCarbonMat);
     rwMain.castShadow = true;
-    this.chassisTiltGroup.add(rwMain);
+    this.rearWingGroup.attach(rwMain);
 
     // Animated Upper DRS Flap hinged cleanly at upper trailing edge (y = 1.01, z = 1.98)
     // Positive X-rotation lifts the leading edge UP & tilts flap flat when DRS opens!
@@ -2164,14 +2270,14 @@ export class F1Cockpit {
       accentWhiteMat
     );
     this.drsFlapPivot.add(drsTrim);
-    this.chassisTiltGroup.add(this.drsFlapPivot);
+    this.rearWingGroup.attach(this.drsFlapPivot);
 
     // Central Carbon DRS Actuator Pod on rear wing spine
     const actuatorGeo = new THREE.CapsuleGeometry(0.022, 0.14, 6, 10);
     actuatorGeo.rotateX(Math.PI / 2 - 0.18);
     const actuator = new THREE.Mesh(actuatorGeo, glossyCarbonMat);
     actuator.position.set(0, 0.955, 1.78);
-    this.chassisTiltGroup.add(actuator);
+    this.rearWingGroup.attach(actuator);
 
     // Twin Curved Swan-Neck Rear Wing Pylons & Sculpted Curved Rear Endplates
     for (const side of [-1, 1] as const) {
@@ -2183,7 +2289,7 @@ export class F1Cockpit {
       ]);
       const cleanSwan = new THREE.Mesh(new THREE.TubeGeometry(swanCurve, 16, 0.014, 8, false), glossyCarbonMat);
       cleanSwan.castShadow = true;
-      this.chassisTiltGroup.add(cleanSwan);
+      this.rearWingGroup.attach(cleanSwan);
 
       // Sculpted Curved 2026 Rear Wing Endplate (rounded upper cutout + tapered lower diffuser junction)
       const repShape = new THREE.Shape();
@@ -2209,12 +2315,12 @@ export class F1Cockpit {
       const rearEndplate = new THREE.Mesh(repGeo, side === -1 ? rearEndplateMatL : rearEndplateMatR);
       rearEndplate.position.set(side * 0.515, 0.32, 1.60);
       rearEndplate.castShadow = true;
-      this.chassisTiltGroup.add(rearEndplate);
+      this.rearWingGroup.attach(rearEndplate);
 
       // 2026 endplate trailing-edge LED strip (blinks with the central rain/harvest light)
       const endplateLed = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.17, 2, 6), this.rainLightMat);
       endplateLed.position.set(side * 0.515, 0.88, 2.025);
-      this.chassisTiltGroup.add(endplateLed);
+      this.rearWingGroup.attach(endplateLed);
     }
 
     // Lower Cambered Carbon Beam Wing (between rear tires above diffuser)
@@ -3097,8 +3203,9 @@ export class F1Cockpit {
     this.chassisTiltGroup.rotation.z = t.rollVisualRad;
 
     // Animate all 4 rounded-shoulder Pirelli wheels (steer + real angular spin!)
-    this.frontLeftPivot.rotation.y = -t.wheels[0].steerRad;
-    this.frontRightPivot.rotation.y = -t.wheels[1].steerRad;
+    // (front pivots also carry bent camber/toe or detach from suspension damage)
+    this.applyFrontCornerDamage(this.frontLeftPivot, t.damage.suspensionFL, -1, t.wheels[0].steerRad);
+    this.applyFrontCornerDamage(this.frontRightPivot, t.damage.suspensionFR, 1, t.wheels[1].steerRad);
     this.frontLeftTire.rotation.x = -t.wheels[0].spinAngle;
     this.frontRightTire.rotation.x = -t.wheels[1].spinAngle;
     this.rearLeftTire.rotation.x = -t.wheels[2].spinAngle;
@@ -3108,6 +3215,8 @@ export class F1Cockpit {
     const targetDrs = t.drsActive ? 1 : 0;
     this.drsOpenFrac += (targetDrs - this.drsOpenFrac) * Math.min(1, dt * 14);
     this.drsFlapPivot.rotation.x = this.drsOpenFrac * 0.52;
+
+    this.applyBodyworkDamage(t);
 
     // Driver helmet subtly looks into the apex & tilts with lateral G-forces!
     const steerNorm = Math.max(-1, Math.min(1, visualWheelAngleDeg / 180));
@@ -3160,6 +3269,38 @@ export class F1Cockpit {
       this.lastOledDraw = nowMs;
       this.drawOledDash(t, visualWheelAngleDeg);
     }
+  }
+
+  /** Bent camber/toe + sag on a damaged front corner; the whole wheel assembly detaches at tether failure. */
+  private applyFrontCornerDamage(pivot: THREE.Group, dmg: number, side: -1 | 1, steerRad: number): void {
+    pivot.visible = dmg < WHEEL_DETACH_THRESHOLD;
+    const bend = dmg >= 0.2 ? 0.3 + 0.7 * Math.min(1, (dmg - 0.2) / 0.74) : 0;
+    pivot.rotation.y = -steerRad + side * bend * 0.2; // toe-in kink
+    pivot.rotation.z = side * bend * 0.3; // negative camber: top of the wheel folds inboard
+    pivot.position.y = 0.36 - bend * 0.05;
+  }
+
+  /** Front wing halves, nose tip and rear wing driven purely from t.damage (Reset Car => pristine). */
+  private applyBodyworkDamage(t: CarTelemetry): void {
+    const d = t.damage;
+    const noseOff = d.noseCone >= NOSE_DETACH_THRESHOLD;
+    this.noseTipGroup.visible = !noseOff;
+    this.noseStub.visible = noseOff;
+    this.noseTipGroup.rotation.x = noseOff ? 0 : -d.noseCone * 0.08; // cracked nose sags slightly
+
+    const bendWing = (g: THREE.Group, dmg: number, side: -1 | 1): void => {
+      g.visible = dmg < DETACH_THRESHOLD;
+      const bent = dmg >= 0.25 ? 0.35 + 0.65 * Math.min(1, (dmg - 0.25) / 0.5) : 0;
+      // pitch twist, tip swept rearward, tip drooping toward the tarmac
+      g.rotation.set(bent * 0.2, -side * bent * 0.26, -side * bent * 0.13);
+    };
+    bendWing(this.frontWingLeftGroup, d.frontWingLeft, -1);
+    bendWing(this.frontWingRightGroup, d.frontWingRight, 1);
+
+    const rw = d.rearWing;
+    const rwBent = rw >= 0.35 ? 0.35 + 0.65 * Math.min(1, (rw - 0.35) / 0.45) : 0;
+    this.rearWingGroup.rotation.set(rwBent * 0.16, rwBent * 0.1, rwBent * 0.14);
+    this.drsFlapPivot.visible = rw <= 0.8;
   }
 
   private updateSmoke(t: CarTelemetry, dt: number): void {
@@ -3236,13 +3377,27 @@ export class F1Cockpit {
       ctx.fill();
     }
 
-    // Center Gear
-    const gearStr = t.gear === 0 ? 'N' : t.gear === -1 ? 'R' : String(t.gear);
-    ctx.fillStyle = t.frontLockup > 0.25 ? '#ff3838' : '#ffffff';
-    ctx.font = '900 116px system-ui, -apple-system, sans-serif';
+    // Center Gear (replaced by a flashing red TERMINAL / PIT RST warning after a terminal crash)
+    const dmg = t.damage;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(gearStr, w * 0.5, 132);
+    if (dmg.terminalCrash) {
+      const on = Math.floor(performance.now() / 360) % 2 === 0;
+      ctx.fillStyle = on ? '#3a0508' : '#07090d';
+      ctx.fillRect(146, 70, 220, 124);
+      ctx.strokeStyle = '#ff1f2d';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(146, 70, 220, 124);
+      ctx.fillStyle = on ? '#ff2a36' : '#ff8a90';
+      ctx.font = '900 38px system-ui, sans-serif';
+      ctx.fillText('TERMINAL', w * 0.5, 112);
+      ctx.fillText('PIT RST', w * 0.5, 156);
+    } else {
+      const gearStr = t.gear === 0 ? 'N' : t.gear === -1 ? 'R' : String(t.gear);
+      ctx.fillStyle = t.frontLockup > 0.25 ? '#ff3838' : '#ffffff';
+      ctx.font = '900 116px system-ui, -apple-system, sans-serif';
+      ctx.fillText(gearStr, w * 0.5, 132);
+    }
 
     // Left: Speed + RPM
     ctx.textAlign = 'left';
@@ -3253,9 +3408,18 @@ export class F1Cockpit {
     ctx.font = '800 56px ui-monospace, monospace';
     ctx.fillText(String(Math.round(t.speedKmh)).padStart(3, '0'), 22, 126);
 
-    ctx.fillStyle = '#7b8799';
-    ctx.font = '700 22px ui-monospace, monospace';
-    ctx.fillText(`${Math.round(t.rpm)} RPM`, 24, 174);
+    if (dmg.overall > 0.25) {
+      const wingDmg =
+        dmg.frontWingLeft >= 0.25 || dmg.frontWingRight >= 0.25 || dmg.noseCone >= NOSE_DETACH_THRESHOLD;
+      const showWing = wingDmg && Math.floor(performance.now() / 700) % 2 === 0;
+      ctx.fillStyle = dmg.overall > 0.6 ? '#ff3838' : '#ffbe26';
+      ctx.font = '900 24px ui-monospace, monospace';
+      ctx.fillText(showWing ? 'WING DMG' : `DMG ${Math.round(dmg.overall * 100)}%`, 24, 174);
+    } else {
+      ctx.fillStyle = '#7b8799';
+      ctx.font = '700 22px ui-monospace, monospace';
+      ctx.fillText(`${Math.round(t.rpm)} RPM`, 24, 174);
+    }
 
     // Right: Wheel angle + status
     ctx.textAlign = 'right';
