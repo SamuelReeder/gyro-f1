@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 import './style.css';
 import { GyroController } from './controls/GyroController';
-import { Circuit, TrackId } from './sim/Circuit';
-import { BrakingAssistLevel, CarDamageState, DamageMode, F1Physics, TcLevel } from './sim/F1Physics';
+import { GamepadController, GamepadInput } from './controls/GamepadController';
+import { Circuit, TRACK_DEFINITIONS, TrackId, TrackSample } from './sim/Circuit';
+import { BrakingAssistLevel, CarDamageState, DamageMode, F1Physics, TcLevel, WeatherMode } from './sim/F1Physics';
 import { F1Audio } from './sim/F1Audio';
 import { buildCircuitScene, BuiltTrackScene } from './render/TrackBuilder';
-import { CameraMode, F1Cockpit } from './render/F1Cockpit';
+import { F1Cockpit, TeamLivery } from './render/F1Cockpit';
+import { CameraDirector, ExtendedCameraMode } from './render/CameraDirector';
+import { RainManager } from './render/RainManager';
 import { VFXManager } from './render/VFXManager';
 import { AtmosphereManager, TimeOfDay } from './render/AtmosphereManager';
 import { GhostCar } from './sim/GhostCar';
 import { TrackMinimap } from './ui/Minimap';
+import { SectorStatus, TelemetryTracker } from './ui/TelemetryHistory';
 import { AICarManager, AIDot } from './sim/AICars';
 import type { TireCompound } from './sim/TireERSModel';
 
@@ -76,6 +80,9 @@ scene.add(cockpit.smokeGroup);
 const vfx = new VFXManager();
 scene.add(vfx.group);
 
+const rain = new RainManager();
+scene.add(rain.group);
+
 const ghost = new GhostCar();
 scene.add(ghost.mesh);
 ghost.loadForTrack(activeTrackId);
@@ -84,26 +91,19 @@ const aiCars = new AICarManager(circuit);
 scene.add(aiCars.group);
 
 const gyro = new GyroController();
+const gamepad = new GamepadController();
 const audio = new F1Audio();
 
-// Camera Rig: Default = F1 25 TV Pod (T-Cam above airbox); Switchable to Cockpit (invisible center Halo!)
-let cameraMode: CameraMode = 'tcam';
+const telemetryTracker = new TelemetryTracker();
+telemetryTracker.resetForTrack(activeTrackId);
+
+// Camera Rig: CameraDirector owns the pose (T-Cam / Cockpit / Nose / Chase), FOV, shake & horizon lock
 const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.16, 2600);
 const cameraRig = new THREE.Group();
-cameraRig.position.set(0, 1.46, 0.28);
 cameraRig.add(camera);
 cockpit.root.add(cameraRig);
-let baseCameraFov = 56;
+const cameraDirector = new CameraDirector(camera, cameraRig);
 
-let headX = 0;
-let headY = 0;
-let headZ = 0;
-let headLookYaw = 0;
-
-// Crash impact camera jolt (decays over IMPACT_SHAKE_DUR)
-const IMPACT_SHAKE_DUR = 0.35;
-let impactShake = 0;
-let impactShakeAge = IMPACT_SHAKE_DUR;
 let lastProcessedImpactId = 0;
 
 // --- DOM Elements ---
@@ -134,6 +134,15 @@ const startLightLeds = Array.from(elStartLights.querySelectorAll<HTMLElement>('.
 const elMinimap = document.getElementById('hud-minimap') as HTMLCanvasElement;
 const minimap = new TrackMinimap(elMinimap);
 minimap.setCircuit(circuit);
+const elTowPill = document.getElementById('hud-tow')!;
+const elBarTow = document.getElementById('bar-tow') as HTMLDivElement;
+const elSectorPill = document.getElementById('hud-sector-pill')!;
+const elSectorName = document.getElementById('hud-sector-name')!;
+const elSectorTime = document.getElementById('hud-sector-time')!;
+const elSectorDelta = document.getElementById('hud-sector-delta')!;
+const elLapHistory = document.getElementById('lap-history')!;
+const elSpeedTrap = document.getElementById('val-speed-trap')!;
+const elBestSectors = document.getElementById('val-best-sectors')!;
 const elSpeed = document.getElementById('hud-speed')!;
 const elGear = document.getElementById('hud-gear')!;
 const elBarRpm = document.getElementById('bar-rpm') as HTMLDivElement;
@@ -156,6 +165,14 @@ function showToast(msg: string): void {
   hudToast.classList.add('visible');
   if (toastTimeout) window.clearTimeout(toastTimeout);
   toastTimeout = window.setTimeout(() => hudToast.classList.remove('visible'), 1900);
+}
+
+/** Highlights the buttons whose `data-*` value matches, across both the Launch sheet and the Pit Wall. */
+function setActiveButton(key: 'camMode' | 'track' | 'weather' | 'livery', value: string): void {
+  const attr = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  document.querySelectorAll<HTMLButtonElement>(`button[data-${attr}]`).forEach((b) => {
+    b.classList.toggle('active', b.dataset[key] === value);
+  });
 }
 
 // --- Pedal Modes (Brake-Tilt [Relaxed=Gas] | 2-Way Tilt | Analog Thumb Sliders) ---
@@ -278,46 +295,56 @@ function updateCameraProjection(): void {
   renderer.setSize(w, h, false);
   const aspect = w / Math.max(1, h);
   camera.aspect = aspect;
+  let baseFov: number;
 
   if (aspect >= 1) {
     // Native landscape (iPad 4:3, iPhone unlocked, Desktop)
     const targetHFovRad = (88 * Math.PI) / 180;
     const vFovFromH = 2 * Math.atan(Math.tan(targetHFovRad * 0.5) / aspect);
-    baseCameraFov = Math.max(54, Math.min(68, (vFovFromH * 180) / Math.PI));
+    baseFov = Math.max(54, Math.min(68, (vFovFromH * 180) / Math.PI));
   } else {
     // Portrait-locked phone held sideways
     const targetShortFovRad = (55 * Math.PI) / 180;
     const vFovRad = 2 * Math.atan(Math.tan(targetShortFovRad * 0.5) / aspect);
-    baseCameraFov = (vFovRad * 180) / Math.PI;
+    baseFov = (vFovRad * 180) / Math.PI;
   }
-  camera.fov = baseCameraFov;
-  camera.updateProjectionMatrix();
+  cameraDirector.setBaseFov(baseFov);
+  camera.updateProjectionMatrix(); // aspect may have changed even when the FOV did not
 
   applyLandscapeLayout(gyro.getForcedLandscapeHudAngleDeg());
 }
 
-function setCameraMode(mode: CameraMode): void {
-  cameraMode = mode;
-  cockpit.setCameraMode(mode);
-  btnCam.title = mode === 'tcam' ? 'Camera: T-Cam (tap for Cockpit)' : 'Camera: Cockpit (tap for T-Cam)';
-  document.querySelectorAll<HTMLButtonElement>('[data-cam-mode]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.camMode === mode);
-  });
-  if (running) {
-    showToast(mode === 'tcam' ? 'T-CAM (F1 25)' : 'COCKPIT · CENTER HALO HIDDEN');
-  }
+const CAMERA_LABELS: Record<ExtendedCameraMode, string> = {
+  tcam: 'T-CAM',
+  cockpit: 'COCKPIT',
+  nose: 'NOSE',
+  chase: 'CHASE',
+};
+
+/** Syncs cockpit visibility (center Halo / driver) and every picker to the director's current mode. */
+function onCameraModeChanged(): void {
+  const mode = cameraDirector.mode;
+  cockpit.setCameraMode(cameraDirector.getCockpitVisibilityMode());
+  btnCam.title = `Camera: ${CAMERA_LABELS[mode]}`;
+  setActiveButton('camMode', mode);
+  if (running) showToast(CAMERA_LABELS[mode]);
+}
+
+function cycleCamera(): void {
+  cameraDirector.cycleMode();
+  onCameraModeChanged();
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-cam-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    const m = btn.dataset.camMode as CameraMode;
-    if (m === 'tcam' || m === 'cockpit') setCameraMode(m);
+    const mode = btn.dataset.camMode;
+    if (!mode || !(mode in CAMERA_LABELS)) return;
+    cameraDirector.setMode(mode as ExtendedCameraMode);
+    onCameraModeChanged();
   });
 });
 
-btnCam.addEventListener('click', () => {
-  setCameraMode(cameraMode === 'tcam' ? 'cockpit' : 'tcam');
-});
+btnCam.addEventListener('click', cycleCamera);
 
 updateCameraProjection();
 window.addEventListener('resize', updateCameraProjection);
@@ -338,18 +365,28 @@ function formatLapTime(sec: number): string {
   return `${mins}:${String(whole).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
 }
 
+/** Frees geometry, materials and canvas textures so hopping between the 4 circuits never leaks GPU memory. */
+function disposeTrackScene(group: THREE.Group): void {
+  group.traverse((obj) => {
+    const { geometry, material } = obj as Partial<THREE.Mesh>;
+    if (obj instanceof THREE.InstancedMesh) obj.dispose();
+    geometry?.dispose();
+    if (!material) return;
+    for (const mat of Array.isArray(material) ? material : [material]) {
+      for (const value of Object.values(mat)) {
+        if (value instanceof THREE.Texture) value.dispose();
+      }
+      mat.dispose();
+    }
+  });
+}
+
 function switchTrack(trackId: TrackId): void {
   if (trackId === activeTrackId) return;
   activeTrackId = trackId;
 
   scene.remove(builtTrack.group);
-  builtTrack.group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      obj.geometry.dispose();
-      if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-      else obj.material.dispose();
-    }
-  });
+  disposeTrackScene(builtTrack.group);
 
   circuit = new Circuit(trackId);
   builtTrack = buildCircuitScene(circuit);
@@ -360,7 +397,13 @@ function switchTrack(trackId: TrackId): void {
   minimap.setCircuit(circuit);
   ghost.loadForTrack(trackId);
   vfx.clearSkids();
+  telemetryTracker.resetForTrack(trackId);
+  renderLapHistory();
+  hideSectorSplit();
+  applyWetTarmac();
 
+  physicsAccum = 0;
+  inTunnel = false;
   lapNumber = 1;
   lapTimeSec = 0;
   bestLapSec = null;
@@ -369,21 +412,165 @@ function switchTrack(trackId: TrackId): void {
   elBestWrap.classList.add('hidden');
   elTrackName.textContent = circuit.def.name;
 
-  document.querySelectorAll<HTMLButtonElement>('.track-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.track === trackId);
-  });
-
+  setActiveButton('track', trackId);
   showToast(`LOADED ${circuit.def.name} (${circuit.def.country})`);
 }
 
 document.querySelectorAll<HTMLButtonElement>('.track-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    const id = btn.dataset.track as TrackId;
-    if (id === 'monza' || id === 'redbullring') {
-      switchTrack(id);
-    }
+    const id = btn.dataset.track;
+    if (id && id in TRACK_DEFINITIONS) switchTrack(id as TrackId);
   });
 });
+
+// --- Wet Weather (physics grip + rain/spray VFX + overcast light + glossy tarmac) ---
+const WET_SKY_TINT = 0xa08c7c; // warm multiply greys out the blue sky
+let inTunnel = false;
+
+/** The road ribbon is the only roughness-mapped surface TrackBuilder creates. */
+function applyWetTarmac(): void {
+  const wet = physics.settings.weather === 'wet';
+  builtTrack.group.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mat: unknown = obj.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial) || !mat.roughnessMap) return;
+    mat.roughness = wet ? 0.34 : 0.72;
+    mat.metalness = wet ? 0.18 : 0.08;
+    mat.color.set(wet ? 0x8c8a88 : 0xffffff);
+  });
+}
+
+/** Re-applies the time-of-day preset, then layers overcast light and thicker haze on top when wet. */
+function applyAtmosphere(mode: TimeOfDay): void {
+  atmosphere.setTimeOfDay(mode);
+  const wet = physics.settings.weather === 'wet';
+  scene.environmentIntensity = wet ? 0.45 : 1; // reflections use the untinted clear sky, so dim them
+  if (!wet) return;
+  (atmosphere.skyDome.material as THREE.MeshBasicMaterial).color.set(WET_SKY_TINT);
+  sunLight.intensity *= 0.4;
+  hemiLight.intensity *= 0.85;
+  if (scene.fog instanceof THREE.FogExp2) {
+    scene.fog.density *= 1.7;
+    scene.fog.color.multiplyScalar(0.72);
+  }
+}
+
+/** No rain falls under the Monaco tunnel roof. */
+function syncRain(): void {
+  const on = physics.settings.weather === 'wet' && !inTunnel;
+  if (rain.enabled !== on) rain.setEnabled(on);
+}
+
+function setWeather(mode: WeatherMode): void {
+  if (mode === physics.settings.weather) return;
+  physics.settings.weather = mode;
+  // F1Cockpit (green Inter sidewalls) and F1Audio (spray hiss) read it from telemetry; publish now, even if paused
+  physics.telemetry.weather = mode;
+  applyAtmosphere(atmosphere.currentMode);
+  applyWetTarmac();
+  syncRain();
+  setActiveButton('weather', mode);
+  if (running) showToast(mode === 'wet' ? 'WET TRACK · INTERMEDIATES FITTED' : 'DRY TRACK · SLICKS FITTED');
+}
+
+document.querySelectorAll<HTMLButtonElement>('button[data-weather]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.weather;
+    if (mode === 'dry' || mode === 'wet') setWeather(mode);
+  });
+});
+
+// --- Team Livery (persisted) ---
+const LIVERY_STORAGE_KEY = 'f1gyro.livery.v1';
+
+function isLivery(v: unknown): v is TeamLivery {
+  return v === 'scuderia' || v === 'papaya' || v === 'silver' || v === 'bull';
+}
+
+function setLivery(livery: TeamLivery): void {
+  cockpit.setLivery(livery);
+  setActiveButton('livery', livery);
+  try {
+    localStorage.setItem(LIVERY_STORAGE_KEY, livery);
+  } catch {
+    // Private mode: the choice just lasts for this session
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('button[data-livery]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (isLivery(btn.dataset.livery)) setLivery(btn.dataset.livery);
+  });
+});
+
+try {
+  const saved = localStorage.getItem(LIVERY_STORAGE_KEY);
+  if (isLivery(saved)) setLivery(saved);
+} catch {
+  // Storage blocked: keep the default livery
+}
+
+// --- Broadcast Sector Splits & Pit Wall Lap History ---
+let sectorPillTimeout: number | undefined;
+
+function hideSectorSplit(): void {
+  window.clearTimeout(sectorPillTimeout);
+  elSectorPill.classList.remove('visible');
+}
+
+function showSectorSplit(sector: 1 | 2 | 3, timeSec: number, status: SectorStatus, deltaSec: number | null): void {
+  elSectorName.textContent = `S${sector}`;
+  elSectorTime.textContent = telemetryTracker.formatTime(timeSec);
+  elSectorDelta.textContent = deltaSec === null ? '' : `${deltaSec < 0 ? '-' : '+'}${Math.abs(deltaSec).toFixed(3)}`;
+  elSectorPill.className = `sector-pill visible ${status}`;
+  window.clearTimeout(sectorPillTimeout);
+  sectorPillTimeout = window.setTimeout(hideSectorSplit, 2500);
+}
+
+/** TelemetryTracker reports S1/S2 as events; S3 closes inside completeLap(), so its split is judged here. */
+function completeTrackedLap(lap: number, lapSec: number): void {
+  const prevBest = telemetryTracker.bestSectors[2];
+  const prevLapS3 = telemetryTracker.laps.at(-1)?.sectors[2] ?? 0;
+  const s3 = telemetryTracker.completeLap(lap, lapSec, activeTrackId).sectors[2];
+  if (s3 > 0) {
+    const status: SectorStatus =
+      telemetryTracker.bestSectors[2] !== prevBest ? 'purple' : prevLapS3 > 0 && s3 < prevLapS3 ? 'green' : 'yellow';
+    showSectorSplit(3, s3, status, prevBest === null ? null : s3 - prevBest);
+  }
+  renderLapHistory();
+}
+
+function renderLapHistory(): void {
+  const { laps, bestSectors, bestSpeedTrapKmh } = telemetryTracker;
+  const fmt = (sec: number | null): string => (sec ? telemetryTracker.formatTime(sec) : '--.---');
+  elSpeedTrap.textContent = bestSpeedTrapKmh > 0 ? `${Math.round(bestSpeedTrapKmh)} KM/H` : '---';
+  elBestSectors.textContent = bestSectors.map(fmt).join(' · ');
+
+  if (laps.length === 0) {
+    elLapHistory.textContent = 'No laps completed yet';
+    elLapHistory.classList.add('empty');
+    return;
+  }
+  elLapHistory.classList.remove('empty');
+  const fastest = Math.min(...laps.filter((l) => l.valid).map((l) => l.totalSec));
+  const row = (cells: string[], cls: string): HTMLElement => {
+    const el = document.createElement('div');
+    el.className = `lap-row ${cls}`;
+    for (const text of cells) el.appendChild(document.createElement('span')).textContent = text;
+    return el;
+  };
+  elLapHistory.replaceChildren(
+    row(['LAP', 'S1', 'S2', 'S3', 'TIME', 'TOP'], 'head'),
+    ...[...laps]
+      .reverse()
+      .map((l) =>
+        row(
+          [`L${l.lapNumber}`, ...l.sectors.map(fmt), fmt(l.totalSec), `${Math.round(l.topSpeedKmh)}`],
+          !l.valid ? 'invalid' : l.totalSec === fastest ? 'best' : ''
+        )
+      )
+  );
+}
 
 // --- Fullscreen & Immersive Toggle ---
 let immersiveMode = false;
@@ -495,6 +682,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyX' && !e.repeat) toggleErs();
 });
 
+function isDriving(): boolean {
+  return running && settingsDrawer.classList.contains('drawer-hidden');
+}
+
 gyro.onShiftUp = triggerShiftUp;
 gyro.onShiftDown = triggerShiftDown;
 gyro.onDrsToggle = () => physics.toggleDrs();
@@ -502,6 +693,81 @@ gyro.onResetCar = () => {
   physics.resetToNearestTrack();
   showToast('RESET ON TRACK');
 };
+
+// --- Bluetooth Gamepad (buttons only act while driving; sticks & triggers are blended in animate()) ---
+const whenDriving = (fn: () => void) => () => {
+  if (isDriving()) fn();
+};
+gamepad.onShiftUp = whenDriving(triggerShiftUp);
+gamepad.onShiftDown = whenDriving(triggerShiftDown);
+gamepad.onDrsToggle = whenDriving(() => physics.toggleDrs());
+gamepad.onErsToggle = whenDriving(toggleErs);
+gamepad.onCameraToggle = whenDriving(cycleCamera);
+gamepad.onResetCar = whenDriving(() => gyro.onResetCar?.());
+
+interface DriveInput {
+  steer: number;
+  throttle: number;
+  brake: number;
+}
+
+/** Deliberate change on gyro / touch / keys that takes the car back from an idle pad. */
+const PAD_HANDOVER_DELTA = 0.15;
+let padConnected = false;
+let padInControl = false;
+let padBlend = 0;
+const manualRef: DriveInput = { steer: 0, throttle: 0, brake: 0 };
+
+/**
+ * Cross-fades between the pad and gyro / touch / keys. Control stays with the pad once it is used, even while
+ * it is idle: in BRAKE TILT a resting phone means full throttle, so an idle timeout would launch a coasting car.
+ */
+function blendGamepad(manual: DriveInput, pad: GamepadInput, dt: number): DriveInput {
+  if (pad.connected !== padConnected) {
+    padConnected = pad.connected;
+    const msg = padConnected ? 'GAMEPAD CONNECTED' : 'GAMEPAD DISCONNECTED';
+    if (running) showToast(msg);
+    else sensorStatus.textContent = msg;
+  }
+
+  if (pad.active) {
+    padInControl = true;
+    Object.assign(manualRef, manual);
+  } else if (
+    !pad.connected ||
+    Math.abs(manual.steer - manualRef.steer) > PAD_HANDOVER_DELTA ||
+    Math.abs(manual.throttle - manualRef.throttle) > PAD_HANDOVER_DELTA ||
+    Math.abs(manual.brake - manualRef.brake) > PAD_HANDOVER_DELTA
+  ) {
+    padInControl = false;
+  }
+
+  padBlend = THREE.MathUtils.damp(padBlend, padInControl ? 1 : 0, 18, dt);
+  const { lerp } = THREE.MathUtils;
+  return {
+    steer: lerp(manual.steer, pad.steer, padBlend),
+    throttle: lerp(manual.throttle, pad.throttle, padBlend),
+    brake: lerp(manual.brake, pad.brake, padBlend),
+  };
+}
+
+let crashRumbleUntil = 0;
+
+function rumbleCrash(severity: number): void {
+  if (!padInControl) return;
+  const durationMs = 180 + 320 * severity;
+  crashRumbleUntil = performance.now() + durationMs;
+  gamepad.rumble(0.4 + 0.6 * severity, 0.5 + 0.5 * severity, durationMs);
+}
+
+/** Continuous kerb buzz (light motor) and lockup judder (heavy motor); a crash jolt always plays out first. */
+function updateRoadRumble(): void {
+  if (!padInControl || performance.now() < crashRumbleUntil) return;
+  const t = physics.telemetry;
+  const kerb = t.onKerb && t.speedMs > 5 ? Math.min(1, 0.3 + t.speedMs / 110) : 0;
+  const lockup = t.frontLockup > 0.28 && t.speedMs > 3 ? t.frontLockup : 0;
+  gamepad.rumble(Math.max(kerb * 0.7, lockup * 0.3), Math.max(kerb * 0.25, lockup * 0.75), 130);
+}
 
 // --- Assists & Tuning Controls ---
 const rngLock = document.getElementById('rng-lock') as HTMLInputElement;
@@ -653,7 +919,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-tod]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const m = btn.dataset.tod as TimeOfDay;
     if (m === 'day' || m === 'sunset' || m === 'night') {
-      atmosphere.setTimeOfDay(m);
+      applyAtmosphere(m);
       syncSegButtons();
     }
   });
@@ -790,6 +1056,7 @@ elTerminalPill.addEventListener('click', (e) => {
 });
 
 document.getElementById('btn-settings')!.addEventListener('click', () => {
+  renderLapHistory();
   settingsDrawer.classList.remove('drawer-hidden');
 });
 
@@ -806,6 +1073,7 @@ document.getElementById('btn-recal-drawer')!.addEventListener('click', () => {
 
 // Initialize default Rookie assists cleanly
 applyAssistPreset('rookie');
+renderLapHistory();
 
 // --- Crash Feedback (VFX burst, camera jolt, toast, damage badge) ---
 const DETACH_TOASTS: Array<[string, string]> = [
@@ -839,9 +1107,8 @@ function processImpact(d: CarDamageState, yaw: number, speedMs: number): void {
     detachedParts: imp.detachedParts,
   });
 
-  const residual = 1 - Math.min(1, impactShakeAge / IMPACT_SHAKE_DUR);
-  impactShake = Math.max(impactShake * residual * residual, 0.3 + 0.7 * imp.severity);
-  impactShakeAge = 0;
+  cameraDirector.triggerImpactShake(imp.severity);
+  rumbleCrash(imp.severity);
 
   const parts = imp.detachedParts;
   if (parts.length === 0) return;
@@ -880,6 +1147,57 @@ function updateDeltaBadge(deltaSec: number | null): void {
   elDelta.classList.toggle('behind', deltaSec !== null && deltaSec > 0);
 }
 
+// --- AI Slipstream Tow & Car-to-Car Contact ---
+const LIGHT_CONTACT_MS = 1;
+let playerVx = 0;
+let playerVz = 0;
+
+/** World velocity over the last physics step (telemetry has no slide direction or reverse sign). */
+function trackPlayerVelocity(prevX: number, prevZ: number, dt: number): void {
+  const t = physics.telemetry;
+  playerVx = (t.x - prevX) / dt;
+  playerVz = (t.z - prevZ) / dt;
+  if (Math.hypot(playerVx, playerVz) > t.speedMs + 3) {
+    // Reset or barrier push-out moved the car: fall back to its heading
+    playerVx = -Math.sin(t.yaw) * t.speedMs;
+    playerVz = -Math.cos(t.yaw) * t.speedMs;
+  }
+}
+
+function updateCarInteraction(): void {
+  const t = physics.telemetry;
+  const { slipstream, collision: c } = aiCars.queryPlayerInteraction(t.x, t.y, t.z, t.yaw, playerVx, playerVz);
+  physics.setExternalSlipstream(slipstream);
+  if (!c) return;
+
+  const impactBefore = t.damage.lastImpact;
+  physics.applyExternalCollision(
+    c.pushX,
+    c.pushZ,
+    c.normalX,
+    c.normalZ,
+    c.relSpeedMs,
+    c.hitWorldX,
+    c.hitWorldY,
+    c.hitWorldZ
+  );
+  // Real hits publish a damage impact, which drives sparks, shards, crash audio, shake and rumble through
+  // processImpact() / F1Audio. Wheel-banging below that threshold still gets a light jolt.
+  if (t.damage.lastImpact === impactBefore && c.relSpeedMs > LIGHT_CONTACT_MS) {
+    cameraDirector.triggerImpactShake(0);
+    if (performance.now() >= crashRumbleUntil) rumbleCrash(0); // never cut a bigger crash rumble short
+  }
+}
+
+// --- TOW micro-indicator (hysteresis so it never flickers at the edge of the wake) ---
+const TOW_MIN_KMH = 80; // sitting behind a rival on the grid is not a tow
+let towVisible = false;
+function updateTowPill(slipstream: number, speedKmh: number): void {
+  towVisible = speedKmh > TOW_MIN_KMH && slipstream > (towVisible ? 0.05 : 0.14);
+  elTowPill.classList.toggle('visible', towVisible);
+  if (towVisible) elBarTow.style.width = `${Math.round(slipstream * 100)}%`;
+}
+
 // --- Main Loop (240 Hz Fixed Physics + Horizon-Locked Rendering) ---
 let lastFrameTime = performance.now();
 let physicsAccum = 0;
@@ -892,6 +1210,7 @@ function animate(now: number): void {
   lastFrameTime = now;
 
   const ctrl = gyro.update(frameDt);
+  const pad = gamepad.update(frameDt);
   applyLandscapeLayout(ctrl.hudBaseAngleDeg);
 
   // Compute smooth analog touch slider values
@@ -928,7 +1247,13 @@ function animate(now: number): void {
     }
   }
 
-  const simActive = running && settingsDrawer.classList.contains('drawer-hidden');
+  const drive = blendGamepad(
+    { steer: ctrl.steer, throttle: effectiveThrottleIn, brake: effectiveBrakeIn },
+    pad,
+    frameDt
+  );
+
+  const simActive = isDriving();
   if (simActive) {
     updateStartLights(frameDt);
     // Hold smoothly on the grid (full brake, no throttle) while the red lights are on
@@ -936,12 +1261,14 @@ function animate(now: number): void {
     physicsAccum += frameDt;
     let substeps = 0;
     while (physicsAccum >= PHYSICS_DT && substeps < 12) {
+      const { x: prevX, z: prevZ } = physics.telemetry;
       physics.step(
         PHYSICS_DT,
-        ctrl.steer,
-        holdOnGrid ? 0 : effectiveThrottleIn,
-        holdOnGrid ? 1 : effectiveBrakeIn
+        drive.steer,
+        holdOnGrid ? 0 : drive.throttle,
+        holdOnGrid ? 1 : drive.brake
       );
+      trackPlayerVelocity(prevX, prevZ, PHYSICS_DT);
       physicsAccum -= PHYSICS_DT;
       substeps++;
     }
@@ -949,14 +1276,24 @@ function animate(now: number): void {
 
   if (simActive && !startLightsActive) {
     lapTimeSec += frameDt;
-    const prog = physics.telemetry.trackSample.progress;
-    ghost.recordSample(lapTimeSec, physics.telemetry);
+    const tel = physics.telemetry;
+    const prog = tel.trackSample.progress;
+    ghost.recordSample(lapTimeSec, tel);
+    const split = telemetryTracker.update(
+      tel.trackSample.sector,
+      lapTimeSec,
+      tel.speedKmh,
+      Math.hypot(tel.gLat, tel.gLong),
+      tel.offTrack
+    );
+    if (split) showSectorSplit(split.sector, split.timeSec, split.status, split.deltaSec);
     if (prog > 0.42 && prog < 0.65) {
       passedHalfway = true;
     }
     if (passedHalfway && prevProgress > 0.85 && prog < 0.15) {
       const isNewBest = bestLapSec === null || lapTimeSec < bestLapSec;
       ghost.onLapCompleted(lapTimeSec, isNewBest, activeTrackId);
+      completeTrackedLap(lapNumber, lapTimeSec);
       if (isNewBest) {
         bestLapSec = lapTimeSec;
         elBest.textContent = formatLapTime(bestLapSec);
@@ -975,51 +1312,23 @@ function animate(now: number): void {
   const t = physics.telemetry;
   const ghostOut = ghost.update(lapTimeSec, t.trackSample.progress);
   const aiDots: AIDot[] = aiCars.update(simActive ? frameDt : 0, t.x, t.z, t.speedMs);
-  cockpit.update(t, ctrl.visualWheelAngleDeg, frameDt, now, ghostOut.deltaSec);
+  if (simActive) {
+    updateCarInteraction();
+    updateRoadRumble();
+  }
+
+  // F1Audio reads the tunnel flag off the track sample, but only the Circuit node carries it
+  inTunnel = circuit.nodes[t.trackSample.index].isTunnel;
+  (t.trackSample as TrackSample & { isTunnel?: boolean }).isTunnel = inTunnel;
+  syncRain();
+
+  cockpit.update(t, drive.steer * 180, frameDt, now, ghostOut.deltaSec);
   processImpact(t.damage, t.yaw, t.speedMs);
   vfx.update(t, frameDt);
+  rain.update(t, running && !simActive ? 0 : frameDt);
   builtTrack.updateDynamicRacingLine(t.trackSample.index, t.speedMs);
 
-  // Driver/T-Cam G-force head shift + apex look-in
-  const hAlpha = Math.min(1, frameDt * 12);
-  const gScale = cameraMode === 'tcam' ? 0.55 : 1.0;
-  headX += (Math.max(-0.04, Math.min(0.04, -t.gLat * 0.011 * gScale)) - headX) * hAlpha;
-  headY += (Math.max(-0.02, Math.min(0.02, t.kerbVibration * 0.012)) - headY) * hAlpha;
-  headZ += (Math.max(-0.035, Math.min(0.035, t.gLong * 0.008 * gScale)) - headZ) * hAlpha;
-  headLookYaw += (-ctrl.steer * (cameraMode === 'tcam' ? 0.045 : 0.075) - headLookYaw) * Math.min(1, frameDt * 8);
-
-  // Crash jolt: quadratic-decay multi-frequency shake (~13 Hz) over IMPACT_SHAKE_DUR
-  if (impactShakeAge < IMPACT_SHAKE_DUR) impactShakeAge += frameDt;
-  const shakeU = Math.min(1, impactShakeAge / IMPACT_SHAKE_DUR);
-  const shakeAmp = impactShake * (1 - shakeU) * (1 - shakeU);
-  const st = now * 0.001;
-  const shakeX = shakeAmp * 0.055 * Math.sin(st * 83);
-  const shakeY = shakeAmp * 0.04 * Math.sin(st * 97 + 1.3);
-  const shakePitch = shakeAmp * 0.028 * Math.sin(st * 89 + 0.7);
-  const shakeRoll = shakeAmp * 0.032 * Math.sin(st * 71 + 2.1);
-
-  if (cameraMode === 'tcam') {
-    // F1 25 Default TV Pod (T-Cam) above airbox looking cleanly over helmet, halo, sidepods & front tires!
-    cameraRig.position.set(headX + shakeX, 1.46 + headY + shakeY, 0.28 + headZ);
-  } else {
-    // First-person cockpit eye view (with center Halo column invisible!)
-    cameraRig.position.set(headX + shakeX, 0.84 + headY + shakeY, -0.20 + headZ);
-  }
-
-  // Dynamic subtle speed FOV boost (+4.5° at 330 km/h like F1 25!)
-  const speedFovBoost = Math.max(0, Math.min(4.8, ((t.speedKmh - 130) / 210) * 4.8));
-  const targetFov = baseCameraFov + speedFovBoost;
-  if (Math.abs(camera.fov - targetFov) > 0.04) {
-    camera.fov += (targetFov - camera.fov) * Math.min(1, frameDt * 8);
-    camera.updateProjectionMatrix();
-  }
-
-  // HORIZON-LOCKED CAMERA
-  camera.rotation.order = 'YXZ';
-  camera.rotation.y = headLookYaw;
-  const basePitch = cameraMode === 'tcam' ? -0.165 : -0.055;
-  camera.rotation.x = basePitch + cockpit.gradePitch + t.pitchVisualRad * 0.45 + shakePitch;
-  camera.rotation.z = ctrl.horizonRollRad + shakeRoll;
+  cameraDirector.update(t, drive.steer, ctrl.horizonRollRad, cockpit.gradePitch, frameDt);
 
   // Keep sky dome & real-time sun shadow frustum centered on the car!
   atmosphere.followCar(t.x, t.y, t.z);
@@ -1043,6 +1352,8 @@ function animate(now: number): void {
     elBarErs.style.width = `${(t.ers.battery * 100).toFixed(1)}%`;
     elErsPill.classList.toggle('boost', t.ers.overtakeActive);
     elErsPill.classList.toggle('harvest', t.ers.harvesting && !t.ers.overtakeActive);
+
+    updateTowPill(t.slipstream, t.speedKmh);
 
     if (t.frontLockup > 0.28) {
       elStatusPill.textContent = 'LOCKUP';
