@@ -456,6 +456,173 @@ function createMonzaSlalomBlockTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Weathered Parco di Monza rubble-stone boundary wall with mossy base */
+function createStoneWallTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#5a5346';
+  ctx.fillRect(0, 0, 256, 128);
+  for (let row = 0; row < 8; row++) {
+    let x = row % 2 === 0 ? 0 : -14;
+    while (x < 256) {
+      const w = 22 + Math.abs((row * 31 + x * 7) % 17);
+      const tone = 122 + Math.abs((row * 53 + x * 13) % 42);
+      ctx.fillStyle = `rgb(${tone + 10},${tone},${tone - 22})`;
+      ctx.fillRect(x + 1, row * 16 + 1, w - 2, 14);
+      x += w;
+    }
+  }
+  const moss = ctx.createLinearGradient(0, 128, 0, 56);
+  moss.addColorStop(0, 'rgba(46,76,32,0.6)');
+  moss.addColorStop(1, 'rgba(46,76,32,0)');
+  ctx.fillStyle = moss;
+  ctx.fillRect(0, 56, 256, 72);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Stacked-tyre barrier column: light paint bands (tinted per instance) with dark tread seams */
+function createTireStackTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#f2f2f2';
+  ctx.fillRect(0, 0, 64, 256);
+  for (let t = 0; t < 4; t++) {
+    const y = t * 64;
+    ctx.fillStyle = '#16181c';
+    ctx.fillRect(0, y, 64, 9);
+    ctx.fillRect(0, y + 55, 64, 9);
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillRect(0, y + 9, 64, 6);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Glowing pit-wall telemetry monitor (speed/throttle/brake traces) */
+function createTelemetryScreenTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#04101e';
+  ctx.fillRect(0, 0, 256, 144);
+  ctx.fillStyle = '#0b2a4a';
+  ctx.fillRect(0, 0, 256, 16);
+  ctx.strokeStyle = 'rgba(80,140,200,0.25)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < 256; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 16);
+    ctx.lineTo(x, 144);
+    ctx.stroke();
+  }
+  const traces: Array<[string, number, number]> = [
+    ['#22ff88', 48, 0.05],
+    ['#ffcc00', 88, 0.09],
+    ['#ff3344', 122, 0.13],
+  ];
+  ctx.lineWidth = 3;
+  for (const [col, base, f] of traces) {
+    ctx.strokeStyle = col;
+    ctx.beginPath();
+    for (let x = 0; x <= 256; x += 4) {
+      const y = base + Math.sin(x * f) * 12 + Math.sin(x * f * 2.7) * 5;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Tall vertical trackside sponsor pylon artwork */
+function createSponsorTowerTexture(trackName: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const panels: Array<[string, string, string]> = [
+    ['#e10600', '#ffffff', trackName],
+    ['#facc15', '#11141a', 'APEX 180'],
+    ['#0ea5e9', '#ffffff', 'F1 SIM'],
+    ['#f4f6fa', '#11141a', 'P-ZERO'],
+  ];
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 30px system-ui, sans-serif';
+  panels.forEach(([bg, fg, label], i) => {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, i * 256, 128, 256);
+    ctx.fillStyle = fg;
+    ctx.fillText(label, 64, i * 256 + 128, 116);
+  });
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Austrian red-white-red banner flag */
+function createAustrianFlagTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#d91a21';
+  ctx.fillRect(0, 0, 96, 64);
+  ctx.fillStyle = '#f7f8fa';
+  ctx.fillRect(0, 21, 96, 22);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Monza podium crimson/white backdrop */
+function createPodiumBackdropTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#a3111f';
+  ctx.fillRect(0, 0, 512, 192);
+  ctx.fillStyle = '#f7f8fa';
+  ctx.fillRect(0, 14, 512, 10);
+  ctx.fillRect(0, 168, 512, 10);
+  ctx.font = '900 54px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GRAN PREMIO', 256, 70, 480);
+  ctx.fillText("D'ITALIA", 256, 126, 480);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Italian tricolore grandstand fascia band */
+function createTricoloreTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 16;
+  const ctx = canvas.getContext('2d')!;
+  ['#0f8c43', '#f4f6fa', '#d91a21'].forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(i * 64, 0, 64, 16);
+  });
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.repeat.set(8, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Creates an organic irregular leafy foliage cluster (zero sharp cones or smooth plastic spheres!) */
 function createOrganicLeafClusterGeometry(radius: number, seed: number): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(radius, 1);
@@ -505,6 +672,43 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const hw = circuit.halfWidth;
   const kw = circuit.kerbWidth;
   const apronW = 2.4;
+
+  // Shared prop helpers: instanced batching + placement guards (keep props off asphalt & escape zones)
+  const tmpObj = new THREE.Object3D();
+  const composeMatrix = (
+    x: number, y: number, z: number,
+    rx: number, ry: number, rz: number,
+    sx = 1, sy = 1, sz = 1
+  ): THREE.Matrix4 => {
+    tmpObj.position.set(x, y, z);
+    tmpObj.rotation.set(rx, ry, rz);
+    tmpObj.scale.set(sx, sy, sz);
+    tmpObj.updateMatrix();
+    return tmpObj.matrix.clone();
+  };
+  const addInstanced = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    matrices: THREE.Matrix4[],
+    parent: THREE.Object3D = group,
+    colors?: THREE.Color[]
+  ): void => {
+    if (matrices.length === 0) return;
+    const mesh = new THREE.InstancedMesh(geo, mat, matrices.length);
+    matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+    colors?.forEach((c, i) => mesh.setColorAt(i, c));
+    parent.add(mesh);
+  };
+  const occupied: Array<{ x: number; z: number; r: number }> = [];
+  const isFree = (x: number, z: number, r: number): boolean =>
+    occupied.every((o) => (o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) > (o.r + r) * (o.r + r));
+  /** True when (x,z) lies at least `margin` beyond the barrier line of the nearest track section */
+  const clearOfTrack = (x: number, z: number, margin: number): boolean => {
+    const s = circuit.samplePoint(x, z);
+    const nb = s.lateralOffset >= 0 ? nodes[s.index].rightBarrierDist : nodes[s.index].leftBarrierDist;
+    return Math.abs(s.lateralOffset) >= nb + margin;
+  };
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
   // --- 1. Main Asphalt Road Ribbon (100% Upward Winding + Specular Groove Sheen) ---
   const roadPos: number[] = [];
@@ -983,12 +1187,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const tPos = terrainGeo.attributes.position as THREE.BufferAttribute;
 
   const stride = 4;
-  for (let vi = 0; vi < tPos.count; vi++) {
-    const wx = tPos.getX(vi) + centerX;
-    const wz = tPos.getZ(vi) + centerZ;
-    tPos.setX(vi, wx);
-    tPos.setZ(vi, wz);
-
+  const terrainHeightAt = (wx: number, wz: number): number => {
     let nearestDistSq = Infinity;
     let nearestY = 0;
     for (let k = 0; k < n; k += stride) {
@@ -1012,7 +1211,14 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       const mountainRise = circuit.def.alpineMountains ? farT * farT * 58 : farT * farT * 8;
       y = nearestY - 1.8 + farT * (gentleRoll + mountainRise);
     }
-    tPos.setY(vi, y);
+    return y;
+  };
+  for (let vi = 0; vi < tPos.count; vi++) {
+    const wx = tPos.getX(vi) + centerX;
+    const wz = tPos.getZ(vi) + centerZ;
+    tPos.setX(vi, wx);
+    tPos.setZ(vi, wz);
+    tPos.setY(vi, terrainHeightAt(wx, wz));
   }
   terrainGeo.computeVertexNormals();
 
@@ -1170,6 +1376,38 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   pitBuilding.add(pitBox, pitRoof, pitWall, pitWallStripe);
   group.add(pitBuilding);
 
+  // Pit-wall team command gantries (instanced, pit-building local frame) cantilevered over the wall with glowing telemetry
+  const gCabin: THREE.Matrix4[] = [];
+  const gRoof: THREE.Matrix4[] = [];
+  const gLegs: THREE.Matrix4[] = [];
+  const gScreens: THREE.Matrix4[] = [];
+  const gTeamCols: THREE.Color[] = [];
+  const teamPalette = [0xe10600, 0x00d2be, 0x1e40af, 0xff8000, 0x16a34a, 0xf4f6fa, 0x7c3aed, 0x0ea5e9, 0xfacc15, 0x64748b];
+  for (let g = 0; g < teamPalette.length; g++) {
+    const gz = -76 + g * 16.8;
+    gCabin.push(composeMatrix(7.75, 3.3, gz, 0, 0, 0, 1.3, 2.0, 7.6));
+    gRoof.push(composeMatrix(7.7, 4.45, gz, 0, 0, 0, 2.1, 0.3, 8.4));
+    gTeamCols.push(new THREE.Color(teamPalette[g]));
+    for (const lz of [-3.4, 3.4]) gLegs.push(composeMatrix(7.25, 1.15, gz + lz, 0, 0, 0, 0.16, 2.3, 0.16));
+    for (let k = -1; k <= 1; k++) gScreens.push(composeMatrix(8.42, 3.35, gz + k * 2.4, 0, Math.PI / 2, 0, 2.1, 1.2, 1));
+  }
+  const gantrySteelMat = new THREE.MeshStandardMaterial({ color: 0x23272f, metalness: 0.6, roughness: 0.4 });
+  addInstanced(unitBox, gantrySteelMat, gCabin, pitBuilding);
+  addInstanced(unitBox, gantrySteelMat, gLegs, pitBuilding);
+  addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 }), gRoof, pitBuilding, gTeamCols);
+  addInstanced(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: createTelemetryScreenTexture(), toneMapped: false }),
+    gScreens,
+    pitBuilding
+  );
+
+  pitBuilding.updateMatrix();
+  for (let lz = -80; lz <= 80; lz += 40) {
+    const c = new THREE.Vector3(0, 0, lz).applyMatrix4(pitBuilding.matrix);
+    occupied.push({ x: c.x, z: c.z, r: 24 });
+  }
+
   const panelFrameMat = new THREE.MeshStandardMaterial({ color: 0x151820, metalness: 0.6, roughness: 0.4 });
   const panelGreenMat = new THREE.MeshBasicMaterial({ color: 0x18ff66 });
   for (let i = 0; i < n; i += 48) {
@@ -1214,6 +1452,18 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const standShellMat = new THREE.MeshStandardMaterial({ color: 0x222833, roughness: 0.7 });
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0xedf2f7, roughness: 0.45 });
 
+  const isMonzaTrack = circuit.def.id === 'monza';
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x8b95a3, metalness: 0.7, roughness: 0.35 });
+  const fasciaMat = new THREE.MeshStandardMaterial({ map: createTricoloreTexture(), roughness: 0.5 });
+  const columnMats: THREE.Matrix4[] = [];
+  const trussMats: THREE.Matrix4[] = [];
+  const upperDeckMats: THREE.Matrix4[] = [];
+  const fasciaMats: THREE.Matrix4[] = [];
+  const upperWallMats: THREE.Matrix4[] = [];
+  // Monza: taller two-tier Italian stands; RBR keeps the single-tier footprint
+  const tierH = isMonzaTrack ? 6.6 : 0;
+  const tierBack = isMonzaTrack ? 3.8 : 0;
+
   const standFracs = [0.025, 0.07, 0.125, 0.68, 0.915];
   for (let s = 0; s < standFracs.length; s++) {
     const sIdx = Math.floor(standFracs[s] * n) % n;
@@ -1237,19 +1487,60 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(2.2, 10.6, 61), standShellMat);
     backWall.position.set(side * 5.3, 5.3, 0);
 
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.55, 62), canopyMat);
-    canopy.position.set(side * -0.8, 11.6, 0);
+    const canopyW = 15.5 + tierBack;
+    const canopyY = 11.6 + tierH;
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(canopyW, 0.55, 62), canopyMat);
+    canopy.position.set(side * (-0.8 + tierBack / 2), canopyY, 0);
     canopy.rotation.z = side * 0.08;
 
     const accentTrim = new THREE.Mesh(
       new THREE.BoxGeometry(0.4, 0.85, 62),
       new THREE.MeshStandardMaterial({ color: 0xe10600 })
     );
-    accentTrim.position.set(side * -8.3, 11.1, 0);
+    accentTrim.position.set(side * -8.3, 11.1 + tierH, 0);
 
     stand.add(deck, backWall, canopy, accentTrim);
+    stand.updateMatrix();
+
+    if (isMonzaTrack) {
+      // Upper tier deck, tricolore mid-fascia and a taller rear wall (instanced across stands)
+      tmpObj.position.set(side * 6.4, 14.3, 0);
+      tmpObj.rotation.copy(deck.rotation);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      upperDeckMats.push(stand.matrix.clone().multiply(tmpObj.matrix));
+      tmpObj.rotation.order = 'XYZ';
+      fasciaMats.push(stand.matrix.clone().multiply(composeMatrix(side * 4.0, 10.9, 0, 0, 0, 0, 1.4, 0.9, 61)));
+      upperWallMats.push(stand.matrix.clone().multiply(composeMatrix(side * (5.3 + tierBack), 8.7, 0, 0, 0, 0, 2.2, 17.4, 61)));
+    }
+
+    // Steel roof trusses (rib + two diagonals + king post per bay, top chord) and slender front columns
+    const canopyM = composeMatrix(side * (-0.8 + tierBack / 2), canopyY, 0, 0, 0, side * 0.08);
+    const rise = 1.5;
+    const half = canopyW / 2;
+    const diagLen = Math.hypot(half, rise);
+    const diagAng = Math.atan2(rise, half);
+    const toWorld = (local: THREE.Matrix4) => stand.matrix.clone().multiply(canopyM).multiply(local);
+    for (let bz = -27; bz <= 27; bz += 9) {
+      trussMats.push(toWorld(composeMatrix(0, 0.4, bz, 0, 0, 0, canopyW, 0.22, 0.22)));
+      trussMats.push(toWorld(composeMatrix(-half / 2, 0.4 + rise / 2, bz, 0, 0, diagAng, diagLen, 0.2, 0.2)));
+      trussMats.push(toWorld(composeMatrix(half / 2, 0.4 + rise / 2, bz, 0, 0, -diagAng, diagLen, 0.2, 0.2)));
+      trussMats.push(toWorld(composeMatrix(0, 0.4 + rise / 2, bz, 0, 0, Math.PI / 2, rise, 0.2, 0.2)));
+      const colH = canopyY - 0.75 + 2;
+      columnMats.push(
+        stand.matrix.clone().multiply(composeMatrix(side * -7.6, colH / 2 - 2, bz, 0, 0, 0, 1, colH, 1))
+      );
+    }
+    trussMats.push(toWorld(composeMatrix(0, 0.4 + rise, 0, 0, Math.PI / 2, 0, 62, 0.24, 0.24)));
+
+    occupied.push({ x: standPos.x, z: standPos.z, r: 34 });
     group.add(stand);
   }
+  addInstanced(unitBox, steelMat, trussMats);
+  addInstanced(new THREE.PlaneGeometry(60, 7.5), crowdMat, upperDeckMats);
+  addInstanced(unitBox, fasciaMat, fasciaMats);
+  addInstanced(unitBox, standShellMat, upperWallMats);
+  addInstanced(new THREE.CylinderGeometry(0.2, 0.26, 1, 8), steelMat, columnMats);
 
   // --- 10. 150m / 100m / 50m Braking Marker Boards ---
   const boardTextures: Record<number, THREE.CanvasTexture> = {
@@ -1437,6 +1728,399 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
 
     group.add(pTrunks, pT1, pT2, pT3, pT4);
   }
+
+  // --- 12. Circuit Landmarks & Trackside Motorsport Detail (all repeated props instanced) ---
+  const flagPoleMats: THREE.Matrix4[] = [];
+  const flagMats: THREE.Matrix4[] = [];
+  const addFlag = (x: number, baseY: number, z: number, yaw: number): void => {
+    flagPoleMats.push(composeMatrix(x, baseY + 5, z, 0, 0, 0, 1, 10, 1));
+    flagMats.push(composeMatrix(x, baseY + 8.7, z, 0, yaw, 0));
+    occupied.push({ x, z, r: 1.5 });
+  };
+
+  if (isMonzaTrack) {
+    // 12a. Autodromo podium cantilevered from behind the pits out over the main straight
+    const podNd = nodes[26];
+    const podium = new THREE.Group();
+    podium.position.copy(podNd.pos);
+    podium.rotation.y = Math.atan2(-podNd.tangent.x, -podNd.tangent.z);
+    const podWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf2f4f7, roughness: 0.4, metalness: 0.15 });
+    const crimsonMat = new THREE.MeshStandardMaterial({ color: 0xa3111f, roughness: 0.5 });
+    const podBannerTex = createBridgeBannerTexture('AUTODROMO DI MONZA');
+    podBannerTex.wrapS = THREE.RepeatWrapping;
+    podBannerTex.repeat.set(3, 1);
+    const podBannerMat = new THREE.MeshStandardMaterial({ map: podBannerTex, roughness: 0.4 });
+    const backdropMat = new THREE.MeshStandardMaterial({ map: createPodiumBackdropTexture(), roughness: 0.5 });
+    const deckTop = 14.85;
+
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(5, 27, 12), podWhiteMat);
+    pylon.position.set(-35.5, 11.5, 0);
+    const podDeck = new THREE.Mesh(new THREE.BoxGeometry(39, 2.4, 13), [
+      podWhiteMat, podWhiteMat, podWhiteMat, podWhiteMat, podBannerMat, podBannerMat,
+    ]);
+    podDeck.position.set(-17.5, deckTop - 1.2, 0);
+    const backdrop = new THREE.Mesh(new THREE.BoxGeometry(0.4, 5.2, 12.4), [
+      backdropMat, crimsonMat, crimsonMat, crimsonMat, crimsonMat, crimsonMat,
+    ]);
+    backdrop.position.set(-9.2, deckTop + 2.6, 0);
+    podium.add(pylon, podDeck, backdrop);
+
+    const steps: Array<[number, number]> = [[0, 1.3], [-2.7, 0.9], [2.7, 0.6]];
+    for (const [sz, sh] of steps) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(2.8, sh, 2.5), crimsonMat);
+      step.position.set(-6.0, deckTop + sh / 2, sz);
+      podium.add(step);
+    }
+
+    // Cantilever stays from pylon crown to deck tip
+    const yUp = new THREE.Vector3(0, 1, 0);
+    for (const sz of [-5.6, 5.6]) {
+      const a = new THREE.Vector3(-35.5, 25, sz);
+      const dir = new THREE.Vector3(0.5, deckTop + 0.2, sz).sub(a);
+      const stay = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, dir.length(), 8), steelMat);
+      stay.position.copy(a).addScaledVector(dir, 0.5);
+      stay.quaternion.setFromUnitVectors(yUp, dir.normalize());
+      podium.add(stay);
+    }
+
+    // Railing round the overhang: steel top rails, instanced balusters, glass panels
+    const railMats: THREE.Matrix4[] = [];
+    const balusterMats: THREE.Matrix4[] = [];
+    const glassMats: THREE.Matrix4[] = [];
+    for (const rz of [-6.4, 6.4]) {
+      railMats.push(composeMatrix(-15, deckTop + 1.1, rz, 0, 0, 0, 34, 0.08, 0.08));
+      glassMats.push(composeMatrix(-15, deckTop + 0.5, rz, 0, 0, 0, 34, 0.95, 0.03));
+      for (let px = -32; px <= 2; px += 1.7) {
+        balusterMats.push(composeMatrix(px, deckTop + 0.55, rz, 0, 0, 0, 0.07, 1.1, 0.07));
+      }
+    }
+    railMats.push(composeMatrix(1.9, deckTop + 1.1, 0, 0, 0, 0, 0.08, 0.08, 12.8));
+    glassMats.push(composeMatrix(1.9, deckTop + 0.5, 0, 0, 0, 0, 0.03, 0.95, 12.8));
+    for (let pz = -6.4; pz <= 6.41; pz += 1.6) {
+      balusterMats.push(composeMatrix(1.9, deckTop + 0.55, pz, 0, 0, 0, 0.07, 1.1, 0.07));
+    }
+    addInstanced(unitBox, steelMat, railMats, podium);
+    addInstanced(unitBox, steelMat, balusterMats, podium);
+    addInstanced(
+      unitBox,
+      new THREE.MeshStandardMaterial({
+        color: 0xa8d8ff, transparent: true, opacity: 0.22, roughness: 0.1, metalness: 0.3, depthWrite: false,
+      }),
+      glassMats,
+      podium
+    );
+    group.add(podium);
+    podium.updateMatrix();
+    const podBase = new THREE.Vector3(-35.5, 0, 0).applyMatrix4(podium.matrix);
+    occupied.push({ x: podBase.x, z: podBase.z, r: 9 });
+
+    // 12b. Yellow FIA sausage kerbs on the inside apexes of Rettifilo, Roggia & Ascari (kept inside the apron band)
+    const sausageMats: THREE.Matrix4[] = [];
+    const chicaneRanges: Array<[number, number]> = [[0.19, 0.225], [0.365, 0.405], [0.64, 0.705]];
+    const sausageLat = hw + kw + 0.42;
+    for (let i = 0; i < n; i++) {
+      const nd = nodes[i];
+      if (!chicaneRanges.some(([a, b]) => nd.progress >= a && nd.progress <= b)) continue;
+      if (Math.abs(nd.curvature) < 0.009) continue;
+      const side: 1 | -1 = nd.curvature > 0 ? 1 : -1;
+      if (!(side === 1 ? nd.rightKerb : nd.leftKerb)) continue;
+      const nx = nodes[(i + 1) % n];
+      const p0 = nd.pos.clone().addScaledVector(nd.right, side * sausageLat);
+      const p1 = nx.pos.clone().addScaledVector(nx.right, side * sausageLat);
+      const mid = p0.clone().lerp(p1, 0.5);
+      const lat = Math.abs(circuit.samplePoint(mid.x, mid.z).lateralOffset);
+      if (lat < hw + kw || lat > hw + apronW - 0.3) continue;
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      sausageMats.push(composeMatrix(mid.x, mid.y + 0.02, mid.z, 0, Math.atan2(dx, dz), 0, 1, 1, Math.hypot(dx, dz) * 0.9));
+    }
+    const sausageGeo = new THREE.CylinderGeometry(0.3, 0.3, 1, 12, 1);
+    sausageGeo.rotateX(Math.PI / 2);
+    sausageGeo.scale(1, 0.55, 1);
+    addInstanced(sausageGeo, new THREE.MeshStandardMaterial({ color: 0xffd21a, roughness: 0.55 }), sausageMats);
+
+    // 12c. Weathered Parco di Monza stone boundary walls behind the barriers (Curva Grande & Lesmos)
+    const wallMats: THREE.Matrix4[] = [];
+    const copingMats: THREE.Matrix4[] = [];
+    const wallRanges: Array<[number, number]> = [[0.215, 0.33], [0.415, 0.565]];
+    const wallH = 5.0;
+    for (const side of [-1, 1] as const) {
+      for (let i = 0; i < n; i += 2) {
+        const nd = nodes[i];
+        if (!wallRanges.some(([a, b]) => nd.progress >= a && nd.progress <= b)) continue;
+        const nx = nodes[(i + 2) % n];
+        const off0 = side * ((side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + 5.0);
+        const off1 = side * ((side === 1 ? nx.rightBarrierDist : nx.leftBarrierDist) + 5.0);
+        const p0 = nd.pos.clone().addScaledVector(nd.right, off0);
+        const p1 = nx.pos.clone().addScaledVector(nx.right, off1);
+        const dx = p1.x - p0.x;
+        const dz = p1.z - p0.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 4 || len > 24) continue;
+        const mx = (p0.x + p1.x) * 0.5;
+        const mz = (p0.z + p1.z) * 0.5;
+        if (!clearOfTrack(mx, mz, 3.0) || !isFree(mx, mz, len * 0.5)) continue;
+        const baseY = Math.min(p0.y, p1.y) - 2.6;
+        const yaw = Math.atan2(dx, dz);
+        wallMats.push(composeMatrix(mx, baseY + wallH / 2, mz, 0, yaw, 0, 0.75, wallH, len + 0.35));
+        copingMats.push(composeMatrix(mx, baseY + wallH + 0.12, mz, 0, yaw, 0, 1.0, 0.24, len + 0.35));
+      }
+    }
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ map: createStoneWallTexture(), roughness: 0.96 }), wallMats);
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x8a8273, roughness: 0.9 }), copingMats);
+  } else {
+    // 12d. Giant stylised steel Bull monument on a grassy infield knoll
+    const bullX = 170;
+    const bullZ = -260;
+    const moundR = 42;
+    const moundH = moundR * 0.24;
+    if (clearOfTrack(bullX, bullZ, moundR + 8)) {
+      const moundBaseY = terrainHeightAt(bullX, bullZ) - 1.2;
+      const moundTex = createGrassTexture();
+      moundTex.repeat.set(10, 4);
+      const mound = new THREE.Mesh(
+        new THREE.SphereGeometry(moundR, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshStandardMaterial({ map: moundTex, color: 0x6f9464, roughness: 0.98 })
+      );
+      mound.scale.set(1, 0.24, 1);
+      mound.position.set(bullX, moundBaseY, bullZ);
+      group.add(mound);
+
+      const monument = new THREE.Group();
+      monument.position.set(bullX, moundBaseY + moundH - 0.4, bullZ);
+      const faceTarget = nodes[Math.floor(0.08 * n)].pos;
+      monument.rotation.y = Math.atan2(-(faceTarget.z - bullZ), faceTarget.x - bullX);
+      monument.scale.setScalar(1.35);
+
+      const bullMat = new THREE.MeshStandardMaterial({ color: 0x6e5440, metalness: 0.72, roughness: 0.36 });
+      const graniteMat = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.8 });
+      const plinthBanner = new THREE.MeshStandardMaterial({ map: createBridgeBannerTexture('RED BULL RING'), roughness: 0.45 });
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(17, 2.2, 7.5), [
+        graniteMat, graniteMat, graniteMat, graniteMat, plinthBanner, plinthBanner,
+      ]);
+      plinth.position.y = -0.6;
+      monument.add(plinth);
+
+      const unitSphere = new THREE.SphereGeometry(1, 18, 12);
+      const lift = 0.5;
+      const bullParts = new Map<THREE.BufferGeometry, THREE.Matrix4[]>();
+      const addPart = (
+        geo: THREE.BufferGeometry, x: number, y: number, z: number,
+        sx: number, sy: number, sz: number, rx = 0, rz = 0
+      ): void => {
+        if (!bullParts.has(geo)) bullParts.set(geo, []);
+        bullParts.get(geo)!.push(composeMatrix(x, y + lift, z, rx, 0, rz, sx, sy, sz));
+      };
+      // Charging pose: head low (+X), shoulders humped, tail raised
+      addPart(unitSphere, 0, 7.2, 0, 6.2, 2.9, 2.7, 0, 0.1);
+      addPart(unitSphere, 2.6, 8.6, 0, 3.3, 3.0, 2.9);
+      addPart(unitSphere, -4.0, 7.2, 0, 2.8, 2.8, 2.6);
+      addPart(unitSphere, 6.6, 6.3, 0, 2.2, 1.6, 1.5, 0, -0.55);
+      addPart(unitSphere, 8.2, 5.2, 0, 1.2, 1.0, 1.1);
+      const hornGeo = new THREE.CylinderGeometry(0.12, 0.55, 4.2, 8);
+      for (const hz of [-1, 1]) addPart(hornGeo, 7.9, 8.0, hz * 1.6, 1, 1, 1, hz * 0.6, -0.9);
+      const legGeo = new THREE.CylinderGeometry(0.75, 0.5, 6.2, 10);
+      for (const lz of [-1.4, 1.4]) {
+        addPart(legGeo, 4.0, 3.0, lz, 1, 1, 1, 0, 0.3);
+        addPart(legGeo, -4.4, 3.0, lz, 1, 1, 1, 0, -0.35);
+      }
+      addPart(new THREE.CylinderGeometry(0.15, 0.3, 4.5, 6), -6.9, 8.6, 0, 1, 1, 1, 0, 0.8);
+      bullParts.forEach((mats, geo) => addInstanced(geo, bullMat, mats, monument));
+      group.add(monument);
+      occupied.push({ x: bullX, z: bullZ, r: moundR });
+
+      const fy = moundBaseY + moundH * Math.sqrt(1 - (18 / moundR) ** 2) - 0.4;
+      const perpX = Math.sin(monument.rotation.y);
+      const perpZ = Math.cos(monument.rotation.y);
+      for (const fs of [-1, 1]) addFlag(bullX + perpX * fs * 18, fy, bullZ + perpZ * fs * 18, monument.rotation.y);
+    }
+
+    // 12e. Sleek white curved Voestalpine Wing roof shells beside the pit complex
+    const wingNd = nodes[16];
+    const wing = new THREE.Group();
+    wing.position.copy(wingNd.pos).addScaledVector(wingNd.right, -(hw + 44));
+    wing.position.y = wingNd.pos.y - 1.9;
+    wing.rotation.order = 'YXZ';
+    wing.rotation.set(Math.asin(wingNd.tangent.y), Math.atan2(-wingNd.tangent.x, -wingNd.tangent.z), 0);
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: 0xf5f7fa, roughness: 0.28, metalness: 0.25, side: THREE.DoubleSide,
+    });
+    // Open cylinder arcs: crest near the track (local x=0), curling down as a cantilevered wing tip toward it
+    const shellA = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 110, 32, 1, true, Math.PI * 0.85, Math.PI * 0.65), wingMat);
+    shellA.rotation.x = Math.PI / 2;
+    shellA.scale.set(1, 1, 0.6);
+    const shellB = new THREE.Mesh(new THREE.CylinderGeometry(17, 17, 70, 28, 1, true, Math.PI * 0.85, Math.PI * 0.65), wingMat);
+    shellB.rotation.x = Math.PI / 2;
+    shellB.scale.set(1, 1, 0.6);
+    shellB.position.set(-14, 0, 24);
+    const wingBannerTex = createBridgeBannerTexture('VOESTALPINE WINGS');
+    wingBannerTex.wrapS = THREE.RepeatWrapping;
+    wingBannerTex.repeat.set(3, 1);
+    const wingGlassMat = new THREE.MeshStandardMaterial({ color: 0x1d3550, metalness: 0.6, roughness: 0.15 });
+    const wingBase = new THREE.Mesh(new THREE.BoxGeometry(19, 6, 100), [
+      new THREE.MeshStandardMaterial({ map: wingBannerTex, roughness: 0.35 }),
+      wingGlassMat, wingGlassMat, wingGlassMat, wingGlassMat, wingGlassMat,
+    ]);
+    wingBase.position.set(-10.5, 2, 0);
+    wing.add(shellA, shellB, wingBase);
+    group.add(wing);
+    wing.updateMatrix();
+    const wingC = new THREE.Vector3(-10, 0, 0).applyMatrix4(wing.matrix);
+    occupied.push({ x: wingC.x, z: wingC.z, r: 60 });
+
+    // 12f. Austrian timber chalets dotting the outer Styrian hills (instanced)
+    const chFound: THREE.Matrix4[] = [];
+    const chPlaster: THREE.Matrix4[] = [];
+    const chTimber: THREE.Matrix4[] = [];
+    const chBalcony: THREE.Matrix4[] = [];
+    const chRoof: THREE.Matrix4[] = [];
+    const halfTerrain = terrainSize / 2 - 60;
+    const ringR0 = Math.hypot(circuit.boundsMax.x - circuit.boundsMin.x, circuit.boundsMax.z - circuit.boundsMin.z) * 0.5 + 110;
+    let chalets = 0;
+    for (let k = 0; k < 120 && chalets < 46; k++) {
+      const hsh = Math.sin(k * 91.345 + 7.13) * 43758.5453;
+      const rnd = hsh - Math.floor(hsh);
+      const ang = k * 2.39996;
+      const r = ringR0 + rnd * 420;
+      const x = centerX + Math.cos(ang) * r;
+      const z = centerZ + Math.sin(ang) * r;
+      if (Math.abs(x - centerX) > halfTerrain || Math.abs(z - centerZ) > halfTerrain) continue;
+      if (!isFree(x, z, 12) || !clearOfTrack(x, z, 70)) continue;
+      const gy = terrainHeightAt(x, z);
+      const yaw = ang + Math.PI / 2 + (rnd - 0.5) * 0.8;
+      const s = 0.9 + rnd * 0.35;
+      const base = composeMatrix(x, gy, z, 0, yaw, 0, s, s, s);
+      const part = (px: number, py: number, pz: number, sx: number, sy: number, sz: number) =>
+        base.clone().multiply(composeMatrix(px, py, pz, 0, 0, 0, sx, sy, sz));
+      chFound.push(part(0, -1.75, 0, 9.4, 5.5, 12.4));
+      chPlaster.push(part(0, 2.4, 0, 9, 2.8, 12));
+      chTimber.push(part(0, 5.0, 0, 9.2, 2.4, 12.2));
+      chBalcony.push(part(5.0, 4.2, 0, 1.2, 0.9, 10.5));
+      chRoof.push(part(0, 6.2 + 0.5 * 2.2, 0, 5.9, 2.2, 14.2));
+      occupied.push({ x, z, r: 9 });
+      if (chalets % 3 === 0) {
+        const fx = x + Math.cos(yaw) * 9 * s;
+        const fz = z - Math.sin(yaw) * 9 * s;
+        addFlag(fx, terrainHeightAt(fx, fz) - 0.4, fz, yaw);
+      }
+      chalets++;
+    }
+    const roofGeo = new THREE.CylinderGeometry(1, 1, 1, 3);
+    roofGeo.rotateX(-Math.PI / 2);
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x6d6a64, roughness: 0.92 }), chFound);
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0xf1eee6, roughness: 0.85 }), chPlaster);
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ map: createBarkTexture(), color: 0xc08a5a, roughness: 0.9 }), chTimber);
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.9 }), chBalcony);
+    addInstanced(roofGeo, new THREE.MeshStandardMaterial({ color: 0x4a3328, roughness: 0.88, flatShading: true }), chRoof);
+
+    // Red-white-red banners along the main-straight outer fence (skipping grandstands)
+    for (let i = 0; i < 150; i += 9) {
+      const nd = nodes[i];
+      const p = nd.pos.clone().addScaledVector(nd.right, nd.rightBarrierDist + 2.6);
+      if (!clearOfTrack(p.x, p.z, 1.5) || !isFree(p.x, p.z, 1.5)) continue;
+      addFlag(p.x, nd.pos.y - 1.5, p.z, Math.atan2(-nd.tangent.x, -nd.tangent.z) + Math.PI / 2);
+    }
+  }
+
+  // 12g. Red/white tyre-wall stacks in front of the outer barrier at gravel-trap braking zones (both tracks)
+  const tireMats: THREE.Matrix4[] = [];
+  const tireCols: THREE.Color[] = [];
+  const tireRed = new THREE.Color(0xd81920);
+  const tireWhite = new THREE.Color(0xf2f4f7);
+  const stackR = 0.37;
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < n; i++) {
+      const nd = nodes[i];
+      if ((side === 1 ? nd.rightRunoffType : nd.leftRunoffType) !== 'gravel') continue;
+      // Outside of the corner (curvature sign opposite to side), looking ahead over the braking/turn-in zone
+      let curvAvg = 0;
+      for (let k = -6; k <= 12; k++) curvAvg += nodes[(i + k + n) % n].curvature;
+      curvAvg /= 19;
+      if (curvAvg * side > -0.003) continue;
+      const nx = nodes[(i + 1) % n];
+      const bd0 = (side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + 0.12;
+      const bd1 = (side === 1 ? nx.rightBarrierDist : nx.leftBarrierDist) + 0.12;
+      const p0 = nd.pos.clone().addScaledVector(nd.right, side * bd0);
+      const p1 = nx.pos.clone().addScaledVector(nx.right, side * bd1);
+      const mid = p0.clone().lerp(p1, 0.5);
+      if (!clearOfTrack(mid.x, mid.z, -0.5)) continue;
+      const count = Math.max(1, Math.round(p0.distanceTo(p1) / (stackR * 2)));
+      for (let c = 0; c < count; c++) {
+        const t = (c + 0.5) / count;
+        const x = p0.x + (p1.x - p0.x) * t;
+        const y = p0.y + (p1.y - p0.y) * t;
+        const z = p0.z + (p1.z - p0.z) * t;
+        tireMats.push(composeMatrix(x, y - 0.14 + 0.575, z, 0, (i * 7 + c) * 1.3, 0));
+        tireCols.push(Math.floor((tireMats.length - 1) / 2) % 2 === 0 ? tireRed : tireWhite);
+      }
+    }
+  }
+  addInstanced(
+    new THREE.CylinderGeometry(stackR, stackR, 1.15, 10),
+    new THREE.MeshStandardMaterial({ map: createTireStackTexture(), roughness: 0.85 }),
+    tireMats,
+    group,
+    tireCols
+  );
+
+  // 12h. Marshal towers behind the outer barrier (both tracks)
+  const mLegs: THREE.Matrix4[] = [];
+  const mCabins: THREE.Matrix4[] = [];
+  const mWindows: THREE.Matrix4[] = [];
+  const mRoofs: THREE.Matrix4[] = [];
+  for (let i = 30; i < n; i += 52) {
+    const nd = nodes[i];
+    const side: 1 | -1 = nd.curvature > 0 ? -1 : 1;
+    const lat = (side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + 3.2;
+    const p = nd.pos.clone().addScaledVector(nd.right, side * lat);
+    if (!clearOfTrack(p.x, p.z, 2.4) || !isFree(p.x, p.z, 3)) continue;
+    const base = composeMatrix(p.x, nd.pos.y - 2.0, p.z, 0, Math.atan2(-nd.tangent.x, -nd.tangent.z), 0);
+    for (const lx of [-0.9, 0.9]) {
+      for (const lz of [-0.9, 0.9]) mLegs.push(base.clone().multiply(composeMatrix(lx, 3.9, lz, 0, 0, 0, 0.14, 7.8, 0.14)));
+    }
+    mCabins.push(base.clone().multiply(composeMatrix(0, 8.8, 0, 0, 0, 0, 2.4, 2.0, 2.4)));
+    mWindows.push(base.clone().multiply(composeMatrix(0, 9.05, 0, 0, 0, 0, 2.46, 0.8, 2.46)));
+    mRoofs.push(base.clone().multiply(composeMatrix(0, 10.0, 0, 0, 0, 0, 3.0, 0.3, 3.0)));
+    occupied.push({ x: p.x, z: p.z, r: 2.5 });
+  }
+  addInstanced(unitBox, steelMat, mLegs);
+  addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0xf1f3f6, roughness: 0.6 }), mCabins);
+  addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x14222f, metalness: 0.5, roughness: 0.2 }), mWindows);
+  addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0xff7a00, roughness: 0.55 }), mRoofs);
+
+  // 12i. Tall sponsor towers for skyline depth (both tracks)
+  const sBodies: THREE.Matrix4[] = [];
+  const sPlinths: THREE.Matrix4[] = [];
+  const sCaps: THREE.Matrix4[] = [];
+  for (const f of [0.05, 0.16, 0.3, 0.45, 0.6, 0.74, 0.86, 0.95]) {
+    const nd = nodes[Math.floor(f * n) % n];
+    const outside: 1 | -1 = nd.curvature > 0 ? -1 : 1;
+    for (const side of [outside, -outside as 1 | -1]) {
+      const lat = (side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + 15;
+      const p = nd.pos.clone().addScaledVector(nd.right, side * lat);
+      if (!clearOfTrack(p.x, p.z, 10) || !isFree(p.x, p.z, 5)) continue;
+      const gy = terrainHeightAt(p.x, p.z);
+      const yaw = Math.atan2(-nd.tangent.x, -nd.tangent.z);
+      sBodies.push(composeMatrix(p.x, gy + 14, p.z, 0, yaw, 0, 3.4, 30, 3.4));
+      sPlinths.push(composeMatrix(p.x, gy + 0.3, p.z, 0, yaw, 0, 4.6, 1.6, 4.6));
+      sCaps.push(composeMatrix(p.x, gy + 29.4, p.z, 0, yaw, 0, 3.8, 0.8, 3.8));
+      occupied.push({ x: p.x, z: p.z, r: 4 });
+      break;
+    }
+  }
+  addInstanced(unitBox, new THREE.MeshStandardMaterial({ map: createSponsorTowerTexture(circuit.def.name), roughness: 0.45 }), sBodies);
+  addInstanced(unitBox, standShellMat, sPlinths);
+  addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0xe10600, emissive: 0x7a0000, roughness: 0.4 }), sCaps);
+
+  // Austrian banner flags (RBR only; arrays stay empty on Monza)
+  addInstanced(new THREE.CylinderGeometry(0.07, 0.1, 1, 6), steelMat, flagPoleMats);
+  const flagGeo = new THREE.PlaneGeometry(3.2, 2.1);
+  flagGeo.translate(1.6, 0, 0);
+  addInstanced(
+    flagGeo,
+    new THREE.MeshStandardMaterial({ map: createAustrianFlagTexture(), side: THREE.DoubleSide, roughness: 0.8 }),
+    flagMats
+  );
 
   // Distant horizon mountain ridge
   const mountainMat = new THREE.MeshStandardMaterial({
