@@ -23,6 +23,7 @@ export type { TireCompound, TireThermalState, ERSState };
 
 export type TcLevel = 'off' | 'med' | 'full';
 export type BrakingAssistLevel = 'off' | 'low' | 'high';
+export type WeatherMode = 'dry' | 'wet';
 
 export interface PhysicsSettings {
   autoShift: boolean;
@@ -33,6 +34,7 @@ export interface PhysicsSettings {
   brakeBiasFront: number; // 0.50 .. 0.64 (default 0.59)
   damageMode: DamageMode; // 'off' | 'reduced' | 'sim' (default 'sim')
   tireCompound: TireCompound; // 'soft' | 'medium' | 'hard' (default 'soft')
+  weather: WeatherMode; // 'dry' | 'wet' (default 'dry')
 }
 
 export interface WheelTelemetry {
@@ -81,6 +83,7 @@ export interface CarTelemetry {
   damage: CarDamageState;
   tires: TireThermalState;
   ers: ERSState;
+  weather: WeatherMode;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -106,6 +109,7 @@ export class F1Physics {
     brakeBiasFront: 0.59,
     damageMode: 'sim',
     tireCompound: 'soft',
+    weather: 'dry',
   };
 
   // F1 Car physical parameters (modern 2025/2026 spec)
@@ -248,6 +252,7 @@ export class F1Physics {
       damage: createHealthyDamageState(),
       tires: createFreshTireState(this.settings.tireCompound),
       ers: createFreshErsState(),
+      weather: this.settings.weather,
     };
   }
 
@@ -386,13 +391,16 @@ export class F1Physics {
     let assistedThrottle = throttleIn;
     let assistedBrake = brakeIn;
     let assistedSteer = steerNorm;
+    const wet = this.settings.weather === 'wet';
 
     if (this.settings.brakingAssist !== 'off' && this.vf > 12) {
       const nodes = this.circuit.nodes;
       const n = nodes.length;
       const lookIdx = (sample.index + 3) % n;
       const targetSpd =
-        nodes[lookIdx].idealSpeedMs * (this.settings.brakingAssist === 'high' ? 0.96 : 1.1);
+        nodes[lookIdx].idealSpeedMs *
+        (this.settings.brakingAssist === 'high' ? 0.96 : 1.1) *
+        (wet ? 0.86 : 1); // brake earlier on a wet track
       const overspeed = this.vf - targetSpd;
       const gain = this.settings.brakingAssist === 'high' ? 0.11 : 0.065;
       const targetAutoBrake =
@@ -503,7 +511,9 @@ export class F1Physics {
     const downforceTotal = this.aeroDownforceK * speedSq;
     const downforceFront = downforceTotal * this.aeroFrontSplit * damage.frontAeroMul;
     const downforceRear = downforceTotal * (1 - this.aeroFrontSplit) * damage.rearAeroMul;
-    const dragForce = ((this.drsActive ? this.aeroDragDrsK : this.aeroDragK) + damage.dragAdd) * vSq;
+    // Wet: standing-water hydrodynamic drag on the tires (+0.08 * v^2)
+    const dragForce =
+      ((this.drsActive ? this.aeroDragDrsK : this.aeroDragK) + damage.dragAdd + (wet ? 0.08 : 0)) * vSq;
 
     // Dynamic vertical load transfer (static + aero + longitudinal + lateral)
     const staticFront = this.mass * this.gravity * (this.cgRearDist / this.wheelbase);
@@ -540,8 +550,9 @@ export class F1Physics {
         Math.abs(this.telemetry.wheels[3].slipAngleRad)
       );
       const isFull = this.settings.tractionControl === 'full';
-      const slipThresh = isFull ? 0.11 : 0.16;
-      const latThresh = isFull ? 0.13 : 0.21;
+      // Wet: intervene slightly earlier (lower peak slip on a wet track)
+      const slipThresh = (isFull ? 0.11 : 0.16) * (wet ? 0.85 : 1);
+      const latThresh = (isFull ? 0.13 : 0.21) + (wet ? (1.5 * Math.PI) / 180 : 0);
       let targetCut = 0;
       if (prevSlipR > slipThresh || prevLatSlipR > latThresh) {
         const cutLong = clamp((prevSlipR - slipThresh) / (isFull ? 0.16 : 0.22), 0, isFull ? 0.65 : 0.5);
@@ -663,13 +674,15 @@ export class F1Physics {
       const wheelDetached = suspDamage[i] >= WHEEL_DETACH_THRESHOLD;
       const damageGripMul = wheelDetached ? 0.3 : 1 - 0.22 * suspDamage[i];
       const damageRollMul = wheelDetached ? 14 : 1 + 3 * suspDamage[i];
-      const baseMu = 1.88 * wSample.frictionMul * damageGripMul * this.telemetry.tires.gripMul[i];
+      // Wet track: 0.77x on asphalt, 0.62x on slippery painted kerbs
+      const wetMul = wet ? (wSample.onKerb ? 0.62 : 0.77) : 1;
+      const baseMu = 1.88 * wSample.frictionMul * wetMul * damageGripMul * this.telemetry.tires.gripMul[i];
       const loadSens = Math.pow(clamp(loadN / 3500, 0.35, 3.5), -0.11);
       const mu = baseMu * loadSens;
 
       // Combined-slip friction circle
       const peakKappa = 0.115; // ~11.5% peak longitudinal slip
-      const peakAlpha = (7.8 * Math.PI) / 180; // ~7.8° peak lateral slip angle
+      const peakAlpha = ((wet ? 9.3 : 7.8) * Math.PI) / 180; // ~7.8° peak lateral slip angle (+1.5° progressive wet slide)
       const sx = slipRatio / peakKappa;
       const sy = Math.tan(clamp(slipAngle, -1.2, 1.2)) / Math.tan(peakAlpha);
       const sMag = Math.hypot(sx, sy);
@@ -920,5 +933,6 @@ export class F1Physics {
     t.absIntervening = absIntervening;
     t.shiftPop = this.shiftPop;
     t.trackSample = postSample;
+    t.weather = this.settings.weather;
   }
 }
