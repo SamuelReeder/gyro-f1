@@ -6,6 +6,22 @@ import { DETACH_THRESHOLD, WHEEL_DETACH_THRESHOLD } from '../sim/DamageModel';
 /** Nose cone damage at which the whole front wing assembly snaps off. */
 const NOSE_DETACH_THRESHOLD = 0.78;
 
+const { clamp, smoothstep } = THREE.MathUtils;
+
+// Carbon-ceramic brakes. Temperatures are normalised: 0 = ambient, 1 = peak stop from 300 km/h.
+// The front axle does most of the braking, so it heats faster.
+const BRAKE_HEAT_RATE_FRONT = 2.0; // 1/s at full pedal and 300 km/h
+const BRAKE_HEAT_RATE_REAR = 1.2;
+const BRAKE_GLOW_MAX = 2.8;
+const BRAKE_COLOR_CHERRY = new THREE.Color(0x9c0a00);
+const BRAKE_COLOR_FIERY = new THREE.Color(0xff3b00);
+const BRAKE_DISC_RADIUS = 0.18;
+
+const DRS_OPEN_ANGLE = THREE.MathUtils.degToRad(14);
+const FRONT_WING_FLEX_RAD = 0.0355; // ~3 cm of droop at the endplate, 0.845 m outboard of the wing hinge
+
+const EXHAUST_GLOW_MAX = 2.2;
+
 export type CameraMode = 'tcam' | 'cockpit';
 export type TeamLivery = 'scuderia' | 'papaya' | 'silver' | 'bull';
 
@@ -914,6 +930,37 @@ function createGrainBumpTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Radial brake heat map: the pad-swept band runs hottest, the bore and outer edge stay cooler. */
+function createBrakeHeatTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  g.addColorStop(0.44, '#5a5a5a');
+  g.addColorStop(0.6, '#e6e6e6');
+  g.addColorStop(0.75, '#ffffff');
+  g.addColorStop(0.9, '#f0f0f0');
+  g.addColorStop(1, '#b4b4b4'); // also covers the disc edge, whose UVs clamp to the border
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  // Fine concentric pad-wear grooves
+  ctx.lineWidth = 1;
+  for (let r = S * 0.25; r < S * 0.49; r += 5) {
+    ctx.strokeStyle = `rgba(0,0,0,${0.1 + 0.1 * Math.abs(Math.sin(r * 1.7))})`;
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.repeat.setScalar(1 / (2 * BRAKE_DISC_RADIUS));
+  tex.offset.setScalar(0.5);
+  return tex;
+}
+
 /** Soft radial glow for additive light/flame sprites. */
 function createGlowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -1386,21 +1433,52 @@ function buildRoundedTireCarcassGeometry(radius: number, width: number): THREE.B
 }
 
 /**
- * Builds a convex sculpted 18-inch aerodynamic F1 wheel cover using LatheGeometry.
+ * Builds a convex 18-inch F1 wheel face with ten spokes and open windows onto the brake assembly.
+ * Outboard is +X. Spokes sit at multiples of 36 degrees, so the radial aero ribs land on every other one.
  */
-function buildAeroWheelCoverGeometry(rimRadius: number): THREE.BufferGeometry {
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.018, 0.022),
-    new THREE.Vector2(0.048, 0.022),
-    new THREE.Vector2(0.062, 0.014),
-    new THREE.Vector2(rimRadius * 0.52, 0.018),
-    new THREE.Vector2(rimRadius * 0.84, 0.01),
-    new THREE.Vector2(rimRadius * 0.98, -0.006),
-    new THREE.Vector2(rimRadius * 1.01, -0.016),
-  ];
-  const geo = new THREE.LatheGeometry(pts, 32);
-  geo.rotateZ(-Math.PI / 2);
+function buildSpokedWheelFaceGeometry(rimRadius: number): THREE.BufferGeometry {
+  const spokes = 10;
+  const spokeHalfW = 0.0115;
+  const innerR = rimRadius * 0.38;
+  const outerR = rimRadius * 0.85;
+  const thickness = 0.012;
+
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, rimRadius * 1.01, 0, Math.PI * 2, false);
+  for (let k = 0; k < spokes; k++) {
+    const a0 = (k / spokes) * Math.PI * 2;
+    const a1 = ((k + 1) / spokes) * Math.PI * 2;
+    const padIn = Math.asin(spokeHalfW / innerR);
+    const padOut = Math.asin(spokeHalfW / outerR);
+    const window = new THREE.Path();
+    window.absarc(0, 0, outerR, a0 + padOut, a1 - padOut, false);
+    window.absarc(0, 0, innerR, a1 - padIn, a0 + padIn, true);
+    window.closePath();
+    shape.holes.push(window);
+  }
+
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness, curveSegments: 48, bevelEnabled: false });
+  // Dish the flat plate: proud at the hub, curving back to meet the rim
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const r = Math.hypot(pos.getX(i), pos.getY(i)) / rimRadius;
+    pos.setZ(i, pos.getZ(i) - thickness + 0.016 - 0.03 * r * r * r);
+  }
+  geo.rotateY(Math.PI / 2);
   geo.computeVertexNormals();
+  return geo;
+}
+
+/** Flat brake rotor ring centred on the axle (X axis), with cap UVs in metres for the heat map. */
+function buildBrakeRotorGeometry(innerR: number, outerR: number, thickness: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, innerR, 0, Math.PI * 2, true);
+  shape.holes.push(bore);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness, curveSegments: 40, bevelEnabled: false });
+  geo.translate(0, 0, -thickness / 2);
+  geo.rotateY(Math.PI / 2);
   return geo;
 }
 
@@ -1442,7 +1520,10 @@ export class F1Cockpit {
   private readonly leftShoulderAnchor = new THREE.Vector3(-0.245, 0.515, -0.31);
   private readonly rightShoulderAnchor = new THREE.Vector3(0.245, 0.515, -0.31);
 
-  private readonly brakeGlowMat: THREE.MeshStandardMaterial;
+  // One glow material per axle, shared left/right
+  private readonly brakeGlowMatFront: THREE.MeshStandardMaterial;
+  private readonly brakeGlowMatRear: THREE.MeshStandardMaterial;
+  private readonly exhaustGlowMat: THREE.MeshStandardMaterial;
 
   // Rear rain / ERS-harvest LED, gearshift exhaust pop flame & animated shift paddles
   private readonly rainLightMat: THREE.MeshStandardMaterial;
@@ -1490,7 +1571,9 @@ export class F1Cockpit {
   public gradePitch = 0;
   private haloEnabled = true;
   private cameraMode: CameraMode = 'tcam';
-  private brakeTemp = 0;
+  private brakeTempFront = 0;
+  private brakeTempRear = 0;
+  private exhaustHeat = 0;
   private drsOpenFrac = 0;
 
   constructor() {
@@ -1589,13 +1672,15 @@ export class F1Cockpit {
       clearcoat: 0.85,
       clearcoatRoughness: 0.12,
     });
-    this.brakeGlowMat = new THREE.MeshStandardMaterial({
+    this.brakeGlowMatFront = new THREE.MeshStandardMaterial({
       color: 0x2d3138,
       emissive: 0xff3b00,
       emissiveIntensity: 0,
+      emissiveMap: createBrakeHeatTexture(),
       roughness: 0.52,
       metalness: 0.65,
     });
+    this.brakeGlowMatRear = this.brakeGlowMatFront.clone();
 
     // =========================================================================
     // 1. Tapered 2026 Shark-Nose & Survival Cell Monocoque (z = -3.45 -> -0.68)
@@ -1968,9 +2053,22 @@ export class F1Cockpit {
     tailpipeGeo.rotateX(Math.PI / 2);
     const tailpipe = new THREE.Mesh(tailpipeGeo, tailpipeMat);
     tailpipe.position.set(0, 0.52, 1.93);
-    const tailpipeBore = new THREE.Mesh(new THREE.CircleGeometry(0.035, 14), darkIntakeMat);
-    tailpipeBore.position.set(0, 0.52, 1.975);
-    this.chassisTiltGroup.add(tailpipe, tailpipeBore);
+    // Recessed bore + inner liner that glow orange at sustained high RPM
+    this.exhaustGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x090b0f,
+      emissive: 0xff5a14,
+      emissiveIntensity: 0,
+      roughness: 0.92,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    });
+    const tailpipeBore = new THREE.Mesh(new THREE.CircleGeometry(0.0355, 16), this.exhaustGlowMat);
+    tailpipeBore.position.set(0, 0.52, 1.945);
+    const tailpipeLinerGeo = new THREE.CylinderGeometry(0.0345, 0.0355, 0.05, 16, 1, true);
+    tailpipeLinerGeo.rotateX(Math.PI / 2);
+    const tailpipeLiner = new THREE.Mesh(tailpipeLinerGeo, this.exhaustGlowMat);
+    tailpipeLiner.position.set(0, 0.52, 1.97); // stops short of the lip, leaving a bare titanium rim
+    this.chassisTiltGroup.add(tailpipe, tailpipeBore, tailpipeLiner);
 
     // Blue-core / orange-plume gearshift exhaust pop flame (additive, hidden unless t.shiftPop > 0.5)
     const buildFlameCone = (radius: number, length: number, segs: number, mat: THREE.Material) => {
@@ -2369,7 +2467,7 @@ export class F1Cockpit {
       chordTip: 0.185,
       thickness: 0.08,
       camber: 0.065,
-      aoaCenter: 0.52, // Steep high-downforce closed angle; tilts flat at +0.52 rad!
+      aoaCenter: 0.52, // Steep high-downforce closed angle; DRS_OPEN_ANGLE flattens it
       aoaTip: 0.46,
       yCenter: 0.965,
       yArch: 0.015,
@@ -2751,7 +2849,11 @@ export class F1Cockpit {
 
     const frontTireCarcassGeo = buildRoundedTireCarcassGeometry(0.36, 0.34);
     const rearTireCarcassGeo = buildRoundedTireCarcassGeometry(0.36, 0.42);
-    const wheelCoverGeo = buildAeroWheelCoverGeometry(0.228);
+    const wheelFaceGeo = buildSpokedWheelFaceGeometry(0.228);
+    // Double-sided: the barrel's inner wall is visible between the spokes
+    const barrelMat = darkIntakeMat.clone();
+    barrelMat.side = THREE.DoubleSide;
+    const brakeRotorGeo = buildBrakeRotorGeometry(0.08, BRAKE_DISC_RADIUS, 0.032);
     const sidewallDiscGeo = new THREE.RingGeometry(0.215, 0.338, 40);
     const wheelCoverRibGeo = new THREE.CylinderGeometry(0.005, 0.005, 0.135, 5);
     const hubNutGeo = new THREE.CylinderGeometry(0.036, 0.042, 0.034, 6);
@@ -2787,13 +2889,13 @@ export class F1Cockpit {
       sideInner.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
       targetGroup.add(sideInner);
 
-      // 3. Sculpted 18" aerodynamic wheel cover + radial aero ribs + anodized center-lock hub nut
-      const cover = new THREE.Mesh(wheelCoverGeo, wheelCoverMat);
+      // 3. Open-spoke 18" wheel face + radial aero ribs + anodized center-lock hub nut
+      const cover = new THREE.Mesh(wheelFaceGeo, wheelCoverMat);
       cover.position.x = side * (hw * 0.88);
       if (side === -1) cover.rotation.y = Math.PI;
       targetGroup.add(cover);
 
-      // Subtle 3D radial aero louver ribs on outer wheel cover (enhances visual wheel rotation!)
+      // Subtle 3D radial aero louver ribs on alternate spokes (enhances visual wheel rotation!)
       for (let f = 0; f < 5; f++) {
         const ang = (f / 5) * Math.PI * 2;
         const rib = new THREE.Mesh(wheelCoverRibGeo, glossyCarbonMat);
@@ -2808,8 +2910,8 @@ export class F1Cockpit {
 
       // Subtle dark wheel barrel inner wall
       const innerRim = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.222, 0.222, width * 0.78, 20, 1, true),
-        darkIntakeMat
+        new THREE.CylinderGeometry(0.222, 0.222, width * 0.88, 32, 1, true),
+        barrelMat
       );
       innerRim.rotation.z = Math.PI / 2;
       targetGroup.add(innerRim);
@@ -2817,13 +2919,22 @@ export class F1Cockpit {
 
     const buildBrakeAndUpright = (side: 1 | -1, isFront: boolean, parent: THREE.Group): void => {
       const innerOffset = -side * (isFront ? 0.145 : 0.185);
+      const outerOffset = side * (isFront ? 0.075 : 0.115);
 
-      // Glowing carbon-ceramic brake disc
-      const discGeo = new THREE.CylinderGeometry(0.182, 0.182, 0.036, 20);
-      discGeo.rotateZ(Math.PI / 2);
-      const disc = new THREE.Mesh(discGeo, this.brakeGlowMat);
-      disc.position.x = innerOffset;
-      parent.add(disc);
+      // Glowing carbon-ceramic rotors on a common bell. The wheel is too deep for one disc to be seen from
+      // both sides, so one ring faces inboard (T-Cam / Chase) and one sits behind the spokes (TV / Nose).
+      // Everything here hangs off the upright: it steers with the wheel but never spins with it.
+      const glowMat = isFront ? this.brakeGlowMatFront : this.brakeGlowMatRear;
+      for (const x of [innerOffset, outerOffset]) {
+        const rotor = new THREE.Mesh(brakeRotorGeo, glowMat);
+        rotor.position.x = x;
+        parent.add(rotor);
+      }
+      const bellGeo = new THREE.CylinderGeometry(0.081, 0.081, Math.abs(outerOffset - innerOffset) + 0.02, 24);
+      bellGeo.rotateZ(Math.PI / 2);
+      const bell = new THREE.Mesh(bellGeo, barrelMat);
+      bell.position.x = (innerOffset + outerOffset) / 2;
+      parent.add(bell);
 
       // Bright red Brembo-style 6-piston brake caliper (low-mounted for low CG like real F1!)
       const caliperCurve = new THREE.CatmullRomCurve3([
@@ -2831,8 +2942,11 @@ export class F1Cockpit {
         new THREE.Vector3(innerOffset, -0.172, 0.0),
         new THREE.Vector3(innerOffset, -0.145, 0.075),
       ]);
-      const caliper = new THREE.Mesh(new THREE.TubeGeometry(caliperCurve, 8, 0.034, 8, false), caliperRedMat);
-      parent.add(caliper);
+      const caliperGeo = new THREE.TubeGeometry(caliperCurve, 8, 0.034, 8, false);
+      const caliper = new THREE.Mesh(caliperGeo, caliperRedMat);
+      const outerCaliper = new THREE.Mesh(caliperGeo, caliperRedMat);
+      outerCaliper.position.x = outerOffset - innerOffset;
+      parent.add(caliper, outerCaliper);
 
       // Inner carbon brake cooling duct scoop
       const scoopShape = new THREE.Shape();
@@ -3340,7 +3454,8 @@ export class F1Cockpit {
     this.chassisTiltGroup.rotation.x = this.gradePitch + t.pitchVisualRad;
     this.chassisTiltGroup.rotation.z = t.rollVisualRad;
 
-    // Animate all 4 rounded-shoulder Pirelli wheels (steer + real angular spin!)
+    // Animate all 4 rounded-shoulder Pirelli wheels (steer + real angular spin!). spinAngle is the physics
+    // wheel speed integrated at 240 Hz, so spokes and sidewalls match road speed, lockups and wheelspin.
     // (front pivots also carry bent camber/toe or detach from suspension damage)
     this.applyFrontCornerDamage(this.frontLeftPivot, t.damage.suspensionFL, -1, t.wheels[0].steerRad);
     this.applyFrontCornerDamage(this.frontRightPivot, t.damage.suspensionFR, 1, t.wheels[1].steerRad);
@@ -3359,10 +3474,11 @@ export class F1Cockpit {
       this.tireSidewallMat.needsUpdate = true;
     }
 
-    // Animate 2026 Rear Wing DRS Flap (smoothly tilts flat when t.drsActive === true!)
+    // 2026 rear wing flap: eases open 14 degrees flatter with DRS, snaps shut about 3x faster
     const targetDrs = t.drsActive ? 1 : 0;
-    this.drsOpenFrac += (targetDrs - this.drsOpenFrac) * Math.min(1, dt * 14);
-    this.drsFlapPivot.rotation.x = this.drsOpenFrac * 0.52;
+    this.drsOpenFrac += (targetDrs - this.drsOpenFrac) * (1 - Math.exp(-dt * (t.drsActive ? 9 : 28)));
+    if (Math.abs(targetDrs - this.drsOpenFrac) < 0.002) this.drsOpenFrac = targetDrs;
+    this.drsFlapPivot.rotation.x = this.drsOpenFrac * DRS_OPEN_ANGLE;
 
     this.applyBodyworkDamage(t);
 
@@ -3371,11 +3487,8 @@ export class F1Cockpit {
     this.helmetGroup.rotation.y = -steerNorm * 0.24;
     this.helmetGroup.rotation.z = Math.max(-0.14, Math.min(0.14, t.gLat * 0.032));
 
-    // Glowing hot carbon-ceramic brake discs under heavy braking!
-    const brakeHeatIn = t.brakeApplied * Math.min(1, t.speedMs / 35) * 2.3;
-    const brakeCool = 0.65 + (t.speedMs / 80) * 0.9;
-    this.brakeTemp = Math.max(0, Math.min(1, this.brakeTemp + (brakeHeatIn - brakeCool * this.brakeTemp) * dt));
-    this.brakeGlowMat.emissiveIntensity = Math.max(0, (this.brakeTemp - 0.16) * 3.5);
+    this.updateBrakeGlow(t, dt);
+    this.updateExhaustGlow(t, dt);
 
     // Rotate 3D Butterfly F1 Steering Wheel + articulate driver forearms
     const wheelRotZ = -(visualWheelAngleDeg * Math.PI) / 180;
@@ -3417,6 +3530,32 @@ export class F1Cockpit {
       this.lastOledDraw = nowMs;
       this.drawOledDash(t, visualWheelAngleDeg, deltaSec);
     }
+  }
+
+  /** Heats each axle's discs under heavy braking, cools them with airflow, and drives their glow. */
+  private updateBrakeGlow(t: CarTelemetry, dt: number): void {
+    const speedFrac = Math.min(1.1, Math.abs(t.speedKmh) / 300);
+    const heating = t.brakeApplied > 0.25 && t.speedKmh > 60 ? t.brakeApplied * speedFrac : 0;
+    const keep = Math.exp(-(0.12 + 0.5 * speedFrac) * dt);
+    this.brakeTempFront = Math.min(1, (this.brakeTempFront + heating * BRAKE_HEAT_RATE_FRONT * dt) * keep);
+    this.brakeTempRear = Math.min(1, (this.brakeTempRear + heating * BRAKE_HEAT_RATE_REAR * dt) * keep);
+    this.applyBrakeGlow(this.brakeGlowMatFront, this.brakeTempFront);
+    this.applyBrakeGlow(this.brakeGlowMatRear, this.brakeTempRear);
+  }
+
+  private applyBrakeGlow(mat: THREE.MeshStandardMaterial, temp: number): void {
+    const glow = smoothstep(temp, 0.1, 0.95);
+    mat.emissive.lerpColors(BRAKE_COLOR_CHERRY, BRAKE_COLOR_FIERY, glow);
+    mat.emissiveIntensity = BRAKE_GLOW_MAX * glow;
+  }
+
+  /** Tailpipe liner soaks up heat at high throttle above 10,500 RPM and fades slowly afterwards. */
+  private updateExhaustGlow(t: CarTelemetry, dt: number): void {
+    const load = smoothstep(t.throttleApplied, 0.5, 0.95);
+    const target = t.rpm > 10500 ? load * (0.45 + 0.55 * clamp((t.rpm - 10500) / (t.maxRpm - 10500), 0, 1)) : 0;
+    const rate = target > this.exhaustHeat ? 4 : 1.3;
+    this.exhaustHeat += (target - this.exhaustHeat) * (1 - Math.exp(-dt * rate));
+    this.exhaustGlowMat.emissiveIntensity = EXHAUST_GLOW_MAX * this.exhaustHeat;
   }
 
   /** Repaints the whole car (nose, sidepods, shark fin, rear wing, helmet, gloves, nuts) in a team livery. */
@@ -3475,11 +3614,13 @@ export class F1Cockpit {
     this.noseStub.visible = noseOff;
     this.noseTipGroup.rotation.x = noseOff ? 0 : -d.noseCone * 0.08; // cracked nose sags slightly
 
+    // Aero load flexes the front wing tips down as speed builds from 250 to 340 km/h
+    const flex = smoothstep(t.speedKmh, 250, 340) * FRONT_WING_FLEX_RAD;
     const bendWing = (g: THREE.Group, dmg: number, side: -1 | 1): void => {
       g.visible = dmg < DETACH_THRESHOLD;
       const bent = dmg >= 0.25 ? 0.35 + 0.65 * Math.min(1, (dmg - 0.25) / 0.5) : 0;
       // pitch twist, tip swept rearward, tip drooping toward the tarmac
-      g.rotation.set(bent * 0.2, -side * bent * 0.26, -side * bent * 0.13);
+      g.rotation.set(bent * 0.2, -side * bent * 0.26, -side * (bent * 0.13 + flex));
     };
     bendWing(this.frontWingLeftGroup, d.frontWingLeft, -1);
     bendWing(this.frontWingRightGroup, d.frontWingRight, 1);
@@ -3501,8 +3642,7 @@ export class F1Cockpit {
           const lockedRight = t.wheels[1].locked;
           const side = lockedLeft && lockedRight ? (Math.random() < 0.5 ? -1 : 1) : lockedLeft ? -1 : 1;
 
-          const localPos = new THREE.Vector3(side * 0.86, 0.18, -2.04);
-          localPos.applyAxisAngle(new THREE.Vector3(0, 1, 0), t.yaw);
+          const localPos = this.tmpMid.set(side * 0.86, 0.18, -2.04).applyAxisAngle(this.armUpAxis, t.yaw);
           puff.mesh.position.set(t.x + localPos.x, t.y + localPos.y, t.z + localPos.z);
           puff.mesh.scale.setScalar(0.75);
           puff.mesh.visible = true;
