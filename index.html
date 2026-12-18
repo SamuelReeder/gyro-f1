@@ -143,6 +143,11 @@
                   <div id="bar-throttle" class="hairline-fill throttle"></div>
                 </div>
               </div>
+              <!-- Slipstream micro-indicator (only visible while in a tow) -->
+              <div id="hud-tow" class="tow-pill" aria-label="Slipstream tow">
+                <span class="ers-label">TOW</span>
+                <span class="ers-hairline"><span id="bar-tow" class="tow-fill"></span></span>
+              </div>
               <button id="hud-ers" class="ers-pill" title="ERS Overtake (X)" aria-label="ERS Overtake">
                 <span class="ers-label">ERS</span>
                 <span class="ers-hairline"><span id="bar-ers" class="ers-fill"></span></span>
@@ -153,6 +158,13 @@
           <!-- Shift flash feedback (invisible until tapped) -->
           <div id="paddle-flash-l" class="paddle-flash left">−</div>
           <div id="paddle-flash-r" class="paddle-flash right">+</div>
+
+          <!-- Broadcast sector split (shown ~2.5s after S1 / S2 / S3) -->
+          <div id="hud-sector-pill" class="sector-pill mono" aria-live="polite">
+            <span id="hud-sector-name" class="sector-name">S1</span>
+            <span id="hud-sector-time">--.---</span>
+            <span id="hud-sector-delta" class="sector-delta"></span>
+          </div>
 
           <div id="hud-toast" class="hud-toast"></div>
         </div>
@@ -184,15 +196,41 @@
                       <span>Austria · 65m Climb</span>
                     </div>
                   </button>
+                  <button class="track-btn" data-track="spa">
+                    <span class="track-flag be"></span>
+                    <div>
+                      <strong>SPA</strong>
+                      <span>Belgium · 6.66 km</span>
+                    </div>
+                  </button>
+                  <button class="track-btn" data-track="monaco">
+                    <span class="track-flag mc"></span>
+                    <div>
+                      <strong>MONACO</strong>
+                      <span>Monte Carlo</span>
+                    </div>
+                  </button>
+                </div>
+
+                <div class="livery-block">
+                  <span class="seg-label">TEAM LIVERY</span>
+                  <div class="livery-picker">
+                    <button class="livery-btn active" data-livery="scuderia"><i class="livery-swatch scuderia"></i>SCUDERIA</button>
+                    <button class="livery-btn" data-livery="papaya"><i class="livery-swatch papaya"></i>PAPAYA</button>
+                    <button class="livery-btn" data-livery="silver"><i class="livery-swatch silver"></i>SILVER</button>
+                    <button class="livery-btn" data-livery="bull"><i class="livery-swatch bull"></i>BULL</button>
+                  </div>
                 </div>
               </div>
 
               <div class="start-right">
                 <div class="seg-row">
-                  <span class="seg-label">VIEW</span>
+                  <span class="seg-label">CAMERA</span>
                   <div class="seg-group">
                     <button class="seg-btn active" data-cam-mode="tcam">T-CAM</button>
                     <button class="seg-btn" data-cam-mode="cockpit">COCKPIT</button>
+                    <button class="seg-btn" data-cam-mode="nose">NOSE</button>
+                    <button class="seg-btn" data-cam-mode="chase">CHASE</button>
                   </div>
                 </div>
 
@@ -211,6 +249,14 @@
                     <button class="seg-btn active" data-assist-preset="rookie">ROOKIE</button>
                     <button class="seg-btn" data-assist-preset="sport">SPORT</button>
                     <button class="seg-btn" data-assist-preset="sim">SIM</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">WEATHER</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-weather="dry">DRY</button>
+                    <button class="seg-btn" data-weather="wet">WET</button>
                   </div>
                 </div>
 
@@ -250,10 +296,12 @@
             <div class="drawer-columns">
               <div class="drawer-col">
                 <div class="seg-row">
-                  <span class="seg-label">VIEW</span>
+                  <span class="seg-label">CAMERA</span>
                   <div class="seg-group">
                     <button class="seg-btn active" data-cam-mode="tcam">T-CAM</button>
                     <button class="seg-btn" data-cam-mode="cockpit">COCKPIT</button>
+                    <button class="seg-btn" data-cam-mode="nose">NOSE</button>
+                    <button class="seg-btn" data-cam-mode="chase">CHASE</button>
                   </div>
                 </div>
 
@@ -314,6 +362,32 @@
                     <span class="track-flag at"></span>
                     <strong>RED BULL RING</strong>
                   </button>
+                  <button class="track-btn" data-track="spa">
+                    <span class="track-flag be"></span>
+                    <strong>SPA</strong>
+                  </button>
+                  <button class="track-btn" data-track="monaco">
+                    <span class="track-flag mc"></span>
+                    <strong>MONACO</strong>
+                  </button>
+                </div>
+
+                <div class="livery-block">
+                  <span class="seg-label">TEAM LIVERY</span>
+                  <div class="livery-picker">
+                    <button class="livery-btn active" data-livery="scuderia"><i class="livery-swatch scuderia"></i>SCUDERIA</button>
+                    <button class="livery-btn" data-livery="papaya"><i class="livery-swatch papaya"></i>PAPAYA</button>
+                    <button class="livery-btn" data-livery="silver"><i class="livery-swatch silver"></i>SILVER</button>
+                    <button class="livery-btn" data-livery="bull"><i class="livery-swatch bull"></i>BULL</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">WEATHER</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-weather="dry">DRY</button>
+                    <button class="seg-btn" data-weather="wet">WET</button>
+                  </div>
                 </div>
 
                 <div class="seg-row">
@@ -388,6 +462,15 @@
                 </div>
               </div>
             </div>
+
+            <section class="lap-panel">
+              <div class="lap-panel-head">
+                <span class="seg-label">LAP HISTORY</span>
+                <span class="lap-stat">BEST SECTORS <b id="val-best-sectors" class="mono">--.---</b></span>
+                <span class="lap-stat">SPEED TRAP <b id="val-speed-trap" class="mono">---</b></span>
+              </div>
+              <div id="lap-history" class="lap-history mono empty">No laps completed yet</div>
+            </section>
           </div>
         </div>
       </div>

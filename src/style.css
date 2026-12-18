@@ -173,6 +173,7 @@ body,
 #hud-root.immersive .timing-minimal,
 #hud-root.immersive .hud-bottom-minimal,
 #hud-root.immersive .damage-badge,
+#hud-root.immersive .sector-pill,
 #hud-root.immersive .icon-circle:not(#btn-fullscreen) {
   opacity: 0;
   pointer-events: none;
@@ -584,6 +585,7 @@ body,
   font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.06em;
+  white-space: nowrap;
   padding: 5px 8px;
   border-radius: 6px;
   cursor: pointer;
@@ -617,11 +619,12 @@ body,
 
 .start-card {
   position: relative;
-  width: min(650px, 94%);
+  width: min(690px, 96%);
+  max-height: 100%;
   background: var(--glass-heavy);
   border: 1px solid var(--stroke);
   border-radius: 18px;
-  overflow: hidden;
+  overflow: hidden auto;
   box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
@@ -674,11 +677,15 @@ body,
 .track-picker {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 6px;
 }
 
 .track-picker.compact {
-  margin-bottom: 8px;
+  margin-bottom: 2px;
+}
+
+.track-picker.compact .track-btn {
+  padding: 6px 9px;
 }
 
 .track-btn {
@@ -688,7 +695,7 @@ body,
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--stroke);
   border-radius: 10px;
-  padding: 9px 10px;
+  padding: 7px 10px;
   text-align: left;
   color: var(--text);
   cursor: pointer;
@@ -714,11 +721,20 @@ body,
   background: linear-gradient(180deg, #ed2939 0% 33%, #ffffff 33% 66%, #ed2939 66% 100%);
 }
 
+.track-flag.be {
+  background: linear-gradient(180deg, #1b1b1f 0% 33%, #fdda24 33% 66%, #ef3340 66% 100%);
+}
+
+.track-flag.mc {
+  background: linear-gradient(180deg, #ce1126 0% 50%, #ffffff 50% 100%);
+}
+
 .track-btn strong {
   display: block;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .track-btn span {
@@ -1097,4 +1113,217 @@ body,
 .start-lights.go {
   opacity: 0;
   pointer-events: none;
+}
+
+/* --- Team Livery Picker --- */
+.livery-block {
+  margin-top: 9px;
+}
+
+.drawer-col .livery-block {
+  margin: 0 0 4px;
+}
+
+.livery-picker {
+  display: grid;
+  grid-template-columns: 1.35fr 1.1fr 1fr 0.9fr;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.livery-btn {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px 5px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--stroke);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: border-color 0.14s, color 0.14s;
+}
+
+.livery-btn.active {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.livery-swatch {
+  width: 100%;
+  height: 3px;
+  border-radius: 99px;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.livery-swatch.scuderia {
+  background: linear-gradient(90deg, #dc0c18 62%, #f5c542 62%);
+}
+
+.livery-swatch.papaya {
+  background: linear-gradient(90deg, #ff7300 62%, #22e5ff 62%);
+}
+
+.livery-swatch.silver {
+  background: linear-gradient(90deg, #c8d2dc 62%, #00d2be 62%);
+}
+
+.livery-swatch.bull {
+  background: linear-gradient(90deg, #121f46 62%, #facc15 62%);
+}
+
+/* --- Slipstream TOW micro pill (mirrors the ERS pill on the dock's left edge) --- */
+.tow-pill {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 38px;
+  padding: 5px 6px 6px;
+  border-radius: 10px;
+  background: rgba(8, 11, 18, 0.36);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #7dd3fc;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+.tow-pill.visible {
+  opacity: 1;
+}
+
+.tow-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  background: #38bdf8;
+  transition: width 0.1s linear;
+}
+
+/* --- Broadcast Sector Split Pill (top centre, above the toast) --- */
+.sector-pill {
+  --sector: #facc15;
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(8, 11, 18, 0.6);
+  border: 1px solid var(--sector);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s;
+}
+
+.sector-pill.visible {
+  opacity: 1;
+}
+
+.sector-pill.purple {
+  --sector: #c77dff;
+}
+
+.sector-pill.green {
+  --sector: #34e27f;
+}
+
+.sector-name,
+.sector-delta {
+  color: var(--sector);
+  font-weight: 900;
+}
+
+.sector-delta:empty {
+  display: none;
+}
+
+/* --- Pit Wall Lap History & Speed Trap --- */
+.lap-panel {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+}
+
+.lap-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 6px;
+}
+
+.lap-panel-head .seg-label {
+  margin-right: auto;
+}
+
+.lap-stat {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.lap-stat b {
+  margin-left: 4px;
+  font-size: 10.5px;
+  letter-spacing: 0;
+  color: #d9a8ff;
+}
+
+.lap-history {
+  font-size: 10.5px;
+}
+
+.lap-history.empty {
+  color: var(--muted);
+}
+
+.lap-row {
+  display: grid;
+  grid-template-columns: 0.6fr 1fr 1fr 1fr 1.2fr 0.6fr;
+  padding: 3px 0;
+}
+
+.lap-row span:not(:first-child) {
+  text-align: right;
+}
+
+.lap-row.head {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.lap-row.best {
+  color: #d9a8ff;
+}
+
+.lap-row.invalid {
+  opacity: 0.5;
 }
