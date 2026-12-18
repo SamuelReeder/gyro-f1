@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type TrackId = 'monza' | 'redbullring' | 'spa';
+export type TrackId = 'monza' | 'redbullring' | 'spa' | 'monaco';
 export type SurfaceType = 'asphalt' | 'kerb' | 'offtrack';
 export type RunoffType = 'grass' | 'asphalt' | 'gravel';
 
@@ -64,6 +64,8 @@ export interface TrackNode {
   leftRunoffType: RunoffType;
   rightRunoffType: RunoffType;
   isMonzaEscapeZone: boolean;
+  /** True along the covered Monaco Tunnel section (false on every other circuit) */
+  isTunnel: boolean;
   leftRunoffWidth: number;
   rightRunoffWidth: number;
   /** Ideal F1 speed (m/s) through this point for dynamic racing line & braking assist */
@@ -87,6 +89,7 @@ export interface BrakingBoard {
  * 1. Autodromo Nazionale Monza (Italian GP, ~5.75 km)
  * 2. Red Bull Ring, Spielberg (Austrian GP, ~4.32 km, 65m elevation change)
  * 3. Circuit de Spa-Francorchamps (Belgian GP, ~7.0 km, ~100m Ardennes elevation change)
+ * 4. Circuit de Monaco, Monte Carlo (Monaco GP, ~3.34 km, 40m harbour-to-Casino elevation change)
  */
 export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
   monza: {
@@ -363,6 +366,184 @@ export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
       { startProgress: 0.33, endProgress: 0.445 },
     ],
   },
+
+  monaco: {
+    id: 'monaco',
+    name: 'MONACO',
+    country: 'MONTE CARLO',
+    halfWidth: 5.8,
+    runoffHalfWidth: 10.0,
+    alpineMountains: false,
+    controlPoints: [
+      // Start/Finish Boulevard Albert 1er (heading North -Z, harbour level)
+      [0, 2, 227],
+      [0, 2, 153.6],
+      [0, 2, 80.3],
+      [0, 2, 6.9],
+      [0, 2, -66.5],
+      [0, 2.1, -139.9],
+      [0, 2.4, -150.9],
+
+      // T1 Sainte Devote (90° right; escape road continues straight on)
+      [2.3, 2.6, -159.4],
+      [8.5, 3, -165.6],
+      [17, 3.4, -167.9],
+
+      // T2 Beau Rivage (steep uphill curved sweep, +38m to Casino Square)
+      [28, 4, -167.9],
+      [90, 7.3, -167.9],
+      [152, 10.4, -167.9],
+      [197.6, 12.8, -171.4],
+      [242.2, 15.2, -181.8],
+      [284.7, 17.5, -198.8],
+      [324.1, 19.9, -222.1],
+      [380.2, 23.5, -261.4],
+      [436.3, 27.3, -300.7],
+      [492.4, 31.1, -340],
+      [548.5, 34.9, -379.3],
+      [557.5, 35.6, -385.6],
+
+      // T3 Massenet (long left over the crest)
+      [572.9, 37.1, -399.7],
+      [584.1, 38.7, -417.3],
+      [590.4, 40.3, -437.2],
+      [595.6, 41.8, -466.8],
+
+      // T4 Casino Square (hilltop plaza right at y = 42m)
+      [603.1, 42, -483.9],
+      [617.5, 42, -495.8],
+      [635.7, 42, -499.8],
+      [653.8, 41.5, -495.1],
+      [663.5, 41, -490],
+      [706.3, 37.8, -467.2],
+      [749.2, 34.4, -444.4],
+      [758.9, 33.6, -439.3],
+
+      // T5 Mirabeau Haute (downhill heavy-braking right)
+      [765.5, 33, -433.7],
+      [769.1, 32.4, -425.8],
+      [771.3, 31.6, -415],
+      [782.6, 27.7, -362.2],
+      [784.9, 26.9, -351.4],
+
+      // T6 Fairmont Grand Hotel Hairpin (slowest left-hand switchback in F1)
+      [787.4, 26.4, -346.2],
+      [792, 26, -342.6],
+      [797.7, 25.5, -341.6],
+      [803.3, 25, -343.2],
+      [807.6, 24.6, -347.2],
+      [809.5, 24.1, -352.7],
+      [810.7, 23.3, -363.7],
+      [814.4, 20.8, -399.5],
+      [815.6, 20.1, -410.4],
+
+      // T7 Mirabeau Bas (right)
+      [818.4, 19.5, -419.1],
+      [824.5, 18.9, -425.9],
+      [832.9, 18.3, -429.6],
+      [843.6, 17.5, -431.9],
+      [885.7, 14.6, -440.9],
+      [927.8, 11.8, -449.8],
+      [938.5, 11.2, -452.1],
+
+      // T8 Portier (right onto the seafront)
+      [949.4, 10.7, -451.5],
+      [958.5, 10.3, -445.6],
+      [963.4, 9.9, -435.9],
+      [962.9, 9.5, -425.1],
+      [953.6, 8.7, -396.5],
+
+      // T9 The Tunnel (fast curving right along the sea)
+      [935.7, 8.1, -353],
+      [911.4, 7.6, -312.6],
+      [881.2, 7.2, -276.4],
+      [845.9, 6.8, -245.2],
+      [806.3, 6.4, -219.7],
+      [763.3, 5.9, -200.5],
+      [717.9, 5.5, -188],
+
+      // Downhill tunnel exit to the harbour
+      [651.4, 4.5, -175.1],
+      [584.9, 3.5, -162.2],
+      [518.4, 2.4, -149.2],
+      [451.9, 2, -136.3],
+      [441.1, 2, -134.2],
+
+      // T10-T11 Nouvelle Chicane (left-right)
+      [434.4, 2, -131.8],
+      [428.7, 2, -127.6],
+      [423, 2, -123.4],
+      [416.3, 2, -121],
+
+      // Harbour front
+      [405.5, 2, -118.9],
+      [341.8, 2, -106.6],
+      [278.2, 2, -94.2],
+      [214.5, 2, -81.8],
+      [150.8, 2, -69.4],
+      [140, 2, -67.3],
+
+      // T12 Tabac (fast left along the yacht harbour)
+      [117.8, 2, -59],
+      [99.4, 2, -43.9],
+      [87, 2, -23.6],
+      [81.9, 2, -0.4],
+      [81.3, 2, 10.6],
+      [80, 2, 35.5],
+      [79.4, 2, 46.5],
+
+      // T13-T16 Swimming Pool (left-right, right-left)
+      [80, 2, 60.9],
+      [83.4, 2, 74.9],
+      [86.8, 2, 88.8],
+      [87.4, 2, 103.2],
+      [86.8, 2, 114.2],
+      [83, 2, 186.1],
+      [82.5, 2, 197.1],
+      [80.6, 2, 209.4],
+      [76.5, 2, 221.1],
+      [72.3, 2, 232.9],
+      [70.5, 2, 245.2],
+      [69.9, 2, 256.2],
+      [66.5, 2, 320.1],
+      [63.2, 2, 384],
+      [62.6, 2, 395],
+
+      // T17 La Rascasse (tight right)
+      [59.5, 2, 404.2],
+      [52, 2, 410.5],
+      [42.4, 2, 411.9],
+      [33.4, 2, 408.1],
+      [27.7, 2, 400.2],
+      [24, 2, 389.9],
+      [6.2, 2, 341],
+      [2.4, 2, 330.7],
+
+      // T18 Anthony Noghes (right onto Start/Finish)
+      [0.6, 2, 323.9],
+      [0, 2, 317],
+      [0, 2, 306],
+      [0, 2, 266.5],
+    ],
+    corners: [
+      { name: 'BOULEVARD ALBERT 1ER', startProgress: 0.0, endProgress: 0.105 },
+      { name: 'T1 SAINTE DEVOTE', startProgress: 0.105, endProgress: 0.125 },
+      { name: 'T2 BEAU RIVAGE', startProgress: 0.125, endProgress: 0.3 },
+      { name: 'T3 MASSENET', startProgress: 0.3, endProgress: 0.322 },
+      { name: 'T4 CASINO SQUARE', startProgress: 0.322, endProgress: 0.36 },
+      { name: 'T5 MIRABEAU HAUTE', startProgress: 0.36, endProgress: 0.4 },
+      { name: 'T6 FAIRMONT HAIRPIN', startProgress: 0.4, endProgress: 0.43 },
+      { name: 'T7-8 MIRABEAU BAS / PORTIER', startProgress: 0.43, endProgress: 0.5 },
+      { name: 'T9 TUNNEL', startProgress: 0.5, endProgress: 0.61 },
+      { name: 'T10-11 NOUVELLE CHICANE', startProgress: 0.61, endProgress: 0.715 },
+      { name: 'T12 TABAC', startProgress: 0.715, endProgress: 0.815 },
+      { name: 'T13-16 SWIMMING POOL', startProgress: 0.815, endProgress: 0.89 },
+      { name: 'T17 LA RASCASSE', startProgress: 0.89, endProgress: 0.958 },
+      { name: 'T18 ANTHONY NOGHES', startProgress: 0.958, endProgress: 0.978 },
+      { name: 'BOULEVARD ALBERT 1ER', startProgress: 0.978, endProgress: 1.0 },
+    ],
+    drsZones: [{ startProgress: 0.01, endProgress: 0.1 }],
+  },
 };
 
 export class Circuit {
@@ -446,6 +627,7 @@ export class Circuit {
         leftRunoffType: 'grass',
         rightRunoffType: 'grass',
         isMonzaEscapeZone: false,
+        isTunnel: false,
         leftRunoffWidth: this.runoffHalfWidth,
         rightRunoffWidth: this.runoffHalfWidth,
         idealSpeedMs: 92,
@@ -481,12 +663,13 @@ export class Circuit {
 
   /**
    * Configures authentic per-section barrier distances, open paved escape zones,
-   * and outer gravel traps for Monza, Red Bull Ring and Spa, with curvature-safe inner clamping.
+   * and outer gravel traps for Monza, Red Bull Ring, Spa and Monaco, with curvature-safe inner clamping.
    */
   private configureRunoffsAndBarriers(): void {
     const n = this.nodes.length;
     const isMonza = this.def.id === 'monza';
     const isSpa = this.def.id === 'spa';
+    const isMonaco = this.def.id === 'monaco';
 
     for (let i = 0; i < n; i++) {
       const nd = this.nodes[i];
@@ -576,6 +759,27 @@ export class Circuit {
         } else if (p > 0.945 && p <= 0.995) {
           // T18-19 Bus Stop chicane: wide red/yellow paved runoff both sides
           set(40.0, 40.0, 'asphalt', 'asphalt');
+        }
+      } else if (isMonaco) {
+        // Circuit de Monaco: Armco hard against the street on both sides, paved all the way to the rail
+        leftType = 'asphalt';
+        rightType = 'asphalt';
+        leftDist = this.halfWidth + 3.4;
+        rightDist = this.halfWidth + 3.4;
+        nd.isTunnel = p >= 0.5 && p <= 0.61;
+        if (nd.isTunnel) {
+          leftDist = this.halfWidth + 2.6;
+          rightDist = this.halfWidth + 2.6;
+        } else if (p < 0.1 || p > 0.98) {
+          // Boulevard Albert 1er: slightly wider pit straight
+          leftDist = this.halfWidth + 4.5;
+          rightDist = this.halfWidth + 4.5;
+        } else if (p <= 0.125) {
+          // T1 Sainte Devote (right): paved escape road on the outside left
+          leftDist = 26.0;
+        } else if (p >= 0.675 && p <= 0.71) {
+          // T10-11 Nouvelle Chicane (left-right): escape road straight on, outside right
+          rightDist = 18.0;
         }
       } else {
         // Red Bull Ring (Spielberg, Austria)

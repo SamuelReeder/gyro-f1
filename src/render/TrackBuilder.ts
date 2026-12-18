@@ -115,6 +115,10 @@ function createRunoffAsphaltTexture(trackId: TrackId): THREE.CanvasTexture {
     for (let y = 48; y < 512; y += 96) {
       ctx.fillRect(0, y, 160, 48);
     }
+  } else if (trackId === 'monaco') {
+    // Plain city-street tarmac with a thin white edge line (the strip to the Armco is only a couple of metres wide)
+    ctx.fillStyle = 'rgba(244, 247, 250, 0.5)';
+    ctx.fillRect(4, 0, 5, 512);
   } else {
     // Authentic Monza painted subtle green/white escape-lane edge band & weathered tarmac
     ctx.fillStyle = 'rgba(22, 118, 58, 0.65)';
@@ -181,7 +185,7 @@ function createApronTexture(trackId: TrackId): THREE.CanvasTexture {
   ctx.fillStyle = '#333942';
   ctx.fillRect(0, 0, 128, 256);
 
-  ctx.fillStyle = trackId === 'monza' ? '#1c6d3b' : '#b81c22';
+  ctx.fillStyle = trackId === 'monza' ? '#1c6d3b' : trackId === 'monaco' ? '#8d8a82' : '#b81c22';
   ctx.fillRect(88, 0, 40, 256);
   if (trackId === 'spa') {
     // Alternating red/yellow painted verge blocks
@@ -322,6 +326,138 @@ function createBarrierTexture(trackName: string): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Monaco triple-beam steel Armco with bolted posts, red/white top rail and small sponsor plates */
+function createArmcoTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#3a3f47';
+  ctx.fillRect(0, 0, 1024, 160);
+  for (let x = 0; x < 1024; x += 64) {
+    ctx.fillStyle = (x / 64) % 2 === 0 ? '#e0161e' : '#f4f6fa';
+    ctx.fillRect(x, 0, 64, 14);
+  }
+  for (const y of [20, 64, 108]) {
+    const beam = ctx.createLinearGradient(0, y, 0, y + 38);
+    beam.addColorStop(0, '#dfe4ea');
+    beam.addColorStop(0.3, '#9aa3ad');
+    beam.addColorStop(0.5, '#59616b');
+    beam.addColorStop(0.7, '#cfd5dc');
+    beam.addColorStop(1, '#727b86');
+    ctx.fillStyle = beam;
+    ctx.fillRect(0, y, 1024, 38);
+  }
+  ctx.fillStyle = '#2a2e35';
+  for (let x = 0; x < 1024; x += 80) ctx.fillRect(x, 16, 6, 144);
+  ctx.font = '900 30px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const plates: Array<[number, string, string, string]> = [
+    [200, '#e10600', '#ffffff', 'MONACO'],
+    [680, '#f4f6fa', '#11141a', 'APEX 180'],
+  ];
+  for (const [x, bg, fg, label] of plates) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(x, 62, 190, 42);
+    ctx.fillStyle = fg;
+    ctx.fillText(label, x + 95, 84);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false; // barrier wall UVs run v = 0 at the top rail
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Riviera apartment facade: shuttered windows and balconies on white plaster (tinted pastel per instance) */
+function createApartmentTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 512, 512);
+  const floorH = 64;
+  for (let fl = 0; fl < 8; fl++) {
+    const y = fl * floorH;
+    for (let c = 0; c < 6; c++) {
+      const x = c * 85 + 24;
+      ctx.fillStyle = '#4f7f78';
+      ctx.fillRect(x - 11, y + 12, 11, 38);
+      ctx.fillRect(x + 36, y + 12, 11, 38);
+      ctx.fillStyle = (fl * 5 + c * 3) % 7 === 0 ? '#ffe2a0' : '#2c4256';
+      ctx.fillRect(x, y + 12, 36, 38);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x + 16, y + 12, 3, 38);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(0, y + 59, 512, 5);
+    ctx.fillStyle = 'rgba(60,60,60,0.55)';
+    for (let x = 4; x < 512; x += 8) ctx.fillRect(x, y + 44, 2, 15);
+    ctx.fillRect(0, y + 43, 512, 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Belle Epoque casino front: arched windows between pilasters under a balustrade */
+function createCasinoTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#f0dfba';
+  ctx.fillRect(0, 0, 1024, 320);
+  ctx.fillStyle = '#d8bf8c';
+  ctx.fillRect(0, 0, 1024, 26);
+  ctx.fillRect(0, 290, 1024, 30);
+  for (let x = 0; x < 1024; x += 93) {
+    ctx.fillStyle = '#fbf2dc';
+    ctx.fillRect(x, 26, 18, 264);
+    ctx.fillStyle = '#4b3a28';
+    ctx.beginPath();
+    ctx.arc(x + 56, 130, 25, Math.PI, 0);
+    ctx.lineTo(x + 81, 280);
+    ctx.lineTo(x + 31, 280);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd98a';
+    ctx.fillRect(x + 37, 136, 17, 138);
+    ctx.fillRect(x + 59, 136, 17, 138);
+    ctx.fillStyle = '#b98a35';
+    ctx.beginPath();
+    ctx.arc(x + 56, 68, 15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Deep azure Mediterranean swell with sun glints */
+function createWaterTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#0b5c9c';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let k = 0; k < 420; k++) {
+    ctx.fillStyle = k % 9 === 0 ? 'rgba(225,245,255,0.55)' : k % 2 === 0 ? 'rgba(60,160,205,0.35)' : 'rgba(4,48,98,0.4)';
+    ctx.fillRect(Math.random() * 256, Math.random() * 256, 6 + Math.random() * 22, 1 + Math.random() * 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -619,6 +755,21 @@ function createBelgianFlagTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Monegasque red-over-white bicolour flag */
+function createMonacoFlagTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ce1126';
+  ctx.fillRect(0, 0, 96, 32);
+  ctx.fillStyle = '#f7f8fa';
+  ctx.fillRect(0, 32, 96, 32);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Monza podium crimson/white backdrop */
 function createPodiumBackdropTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -722,7 +873,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   };
   const addInstanced = (
     geo: THREE.BufferGeometry,
-    mat: THREE.Material,
+    mat: THREE.Material | THREE.Material[],
     matrices: THREE.Matrix4[],
     parent: THREE.Object3D = group,
     colors?: THREE.Color[]
@@ -743,6 +894,14 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     return Math.abs(s.lateralOffset) >= nb + margin;
   };
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const isMonacoTrack = circuit.def.id === 'monaco';
+  const seaY = -0.6;
+  /** Monaco only: everything on the driver's left from Portier to La Rascasse is the Mediterranean / Port Hercule */
+  const inSea = (x: number, z: number): boolean => {
+    if (!isMonacoTrack) return false;
+    const s = circuit.samplePoint(x, z);
+    return s.lateralOffset < -hw && s.progress > 0.485 && s.progress < 0.935;
+  };
 
   // --- 1. Main Asphalt Road Ribbon (100% Upward Winding + Specular Groove Sheen) ---
   const roadPos: number[] = [];
@@ -1032,6 +1191,25 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     buildTypedRunoff(side, 'gravel', gravelMat, 12);
     buildTypedRunoff(side, 'grass', grassMat, 14);
 
+    if (isMonacoTrack) {
+      // Steep concrete retaining / quay wall (kept inside the corner radius so tight hairpins never fold over)
+      const wallInner = (i: number) => (side === 1 ? nodes[i].rightBarrierDist : nodes[i].leftBarrierDist) + 1.4;
+      buildContinuousStrip(
+        side,
+        wallInner,
+        (i) => {
+          const c = nodes[i].curvature * side;
+          return c > 0.002 ? Math.max(wallInner(i) + 0.1, Math.min(wallInner(i) + 2.1, 0.85 / c)) : wallInner(i) + 2.1;
+        },
+        0.14,
+        9,
+        new THREE.MeshStandardMaterial({ color: 0xb4ada0, roughness: 0.9 }),
+        18,
+        18
+      );
+      continue;
+    }
+
     // Outer sloped embankment skirt hiding the seam into the conforming terrain below
     buildContinuousStrip(
       side,
@@ -1108,7 +1286,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   buildKerbs(-1);
 
   // --- 5. Open-Runoff FIA Safety Barriers (Pushed Far Back at Monza T1/Roggia/Parabolica!) ---
-  const barrierTex = createBarrierTexture(circuit.def.name);
+  const barrierTex = isMonacoTrack ? createArmcoTexture() : createBarrierTexture(circuit.def.name);
   const barrierMat = new THREE.MeshStandardMaterial({
     map: barrierTex,
     roughness: 0.55,
@@ -1130,10 +1308,10 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       const dist = i === n ? circuit.totalLength : nd.dist;
       pos.push(base.x, base.y - 0.35, base.z);
       pos.push(base.x, base.y + wallHeight, base.z);
-      const u = dist / 26;
+      const u = (dist / 26) * (isMonacoTrack && side === 1 ? -1 : 1); // keep Armco lettering readable on both sides
       uv.push(u, 1, u, 0);
 
-      if (i < n && i % 5 === 0) {
+      if (i < n && i % 5 === 0 && !nd.isTunnel) {
         fencePosts.push({
           pos: new THREE.Vector3(base.x, base.y + 1.85, base.z),
           yaw: Math.atan2(-nd.tangent.x, -nd.tangent.z),
@@ -1214,7 +1392,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const spanX = circuit.boundsMax.x - circuit.boundsMin.x + 1450;
   const spanZ = circuit.boundsMax.z - circuit.boundsMin.z + 1450;
   const terrainSize = Math.max(spanX, spanZ, 2700);
-  const segs = 92;
+  const segs = isMonacoTrack ? 200 : 92; // finer grid so stacked streets at different heights never poke through
 
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
   terrainGeo.rotateX(-Math.PI / 2);
@@ -1222,8 +1400,10 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
 
   const stride = 4;
   const terrainHeightAt = (wx: number, wz: number): number => {
+    if (inSea(wx, wz)) return seaY - 5.4;
     let nearestDistSq = Infinity;
     let nearestY = 0;
+    let lowestNearbyY = Infinity; // Monaco: follow the lower of two close-by streets
     for (let k = 0; k < n; k += stride) {
       const p = nodes[k].pos;
       const dx = wx - p.x;
@@ -1233,7 +1413,9 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
         nearestDistSq = dSq;
         nearestY = p.y;
       }
+      if (isMonacoTrack && dSq < 900 && p.y < lowestNearbyY) lowestNearbyY = p.y;
     }
+    nearestY = Math.min(nearestY, lowestNearbyY);
 
     const d = Math.sqrt(nearestDistSq);
     let y = nearestY - 1.9;
@@ -1243,7 +1425,14 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
         Math.sin(wx * 0.0045) * Math.cos(wz * 0.0045) * (circuit.def.alpineMountains ? 26 : 5) +
         Math.sin((wx + wz) * 0.009) * (circuit.def.alpineMountains ? 10 : 2);
       const mountainRise = circuit.def.alpineMountains ? farT * farT * 58 : farT * farT * 8;
-      y = nearestY - 1.8 + farT * (gentleRoll + mountainRise);
+      if (isMonacoTrack) {
+        // Ground only ever rises away from the streets (steep hills above town), easing down to the shore at either end
+        const p = circuit.samplePoint(wx, wz).progress;
+        const inland = Math.max(0, Math.min(1, p > 0.7 ? (p - 0.935) / 0.012 : (0.485 - p) / 0.025));
+        y = nearestY - 1.8 + farT * inland * (Math.abs(gentleRoll) + farT * 120);
+      } else {
+        y = nearestY - 1.8 + farT * (gentleRoll + mountainRise);
+      }
     }
     return y;
   };
@@ -1262,7 +1451,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     terrainGeo,
     new THREE.MeshStandardMaterial({
       map: terrainTex,
-      color: circuit.def.alpineMountains ? 0x6f9464 : 0x628a58,
+      color: isMonacoTrack ? 0xb8ab8c : circuit.def.alpineMountains ? 0x6f9464 : 0x628a58,
       roughness: 0.98,
     })
   );
@@ -1353,7 +1542,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     'APEX 180 · FORMULA SIM',
     'PIRELLI · DRS ZONE',
   ];
-  const bridgeFracs = [0.085, 0.51, 0.81];
+  const bridgeFracs = isMonacoTrack ? [0.085, 0.66, 0.985] : [0.085, 0.51, 0.81];
   bridgeFracs.forEach((frac, bIdx) => {
     const nd = nodes[Math.floor(frac * n) % n];
     const bridge = new THREE.Group();
@@ -1446,6 +1635,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const panelGreenMat = new THREE.MeshBasicMaterial({ color: 0x18ff66 });
   for (let i = 0; i < n; i += 48) {
     const nd = nodes[i];
+    if (nd.isTunnel) continue;
     if (nd.isMonzaEscapeZone) continue; // Keep Monza T1/Roggia escape zones wide open!
     const side: 1 | -1 = nd.curvature >= 0 ? -1 : 1;
     const fPanel = new THREE.Group();
@@ -1499,7 +1689,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const tierH = isMonzaTrack ? 6.6 : 0;
   const tierBack = isMonzaTrack ? 3.8 : 0;
 
-  const standFracs = [0.025, 0.07, 0.125, 0.68, 0.915];
+  const standFracs = isMonacoTrack ? [0.02, 0.045, 0.07] : [0.025, 0.07, 0.125, 0.68, 0.915];
   for (let s = 0; s < standFracs.length; s++) {
     const sIdx = Math.floor(standFracs[s] * n) % n;
     const nd = nodes[sIdx];
@@ -1657,6 +1847,226 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     pitBuilding.add(clubLevel, clubRoof, clubBanner, tower, towerCab, towerCap);
   }
 
+  if (isMonacoTrack) {
+    // --- 9d. The Monaco Tunnel: arched concrete roof, solid hillside wall, open sea-side pillars, LED strips ---
+    const tun = nodes.filter((nd) => nd.isTunnel);
+    const springH = 4.7;
+    const archRise = 1.5;
+    const roofH = 7.4;
+    const wallL = (nd: (typeof nodes)[number]) => -(nd.leftBarrierDist + 0.9);
+    const wallR = (nd: (typeof nodes)[number]) => nd.rightBarrierDist + 0.9;
+    const archH = (f: number) => springH + archRise * Math.sqrt(Math.max(0, 1 - f * f)); // f = -1..1 across
+    const tunnelInnerMat = new THREE.MeshStandardMaterial({
+      color: 0xc9c1b0, roughness: 0.85, emissive: 0x4a3a20, side: THREE.DoubleSide,
+    });
+    const tunnelOuterMat = new THREE.MeshStandardMaterial({ color: 0xb9b2a4, roughness: 0.92, side: THREE.DoubleSide });
+    type Section = (nd: (typeof nodes)[number]) => Array<[number, number]>;
+    /** Lofts a cross-section of [lateral, height] points (ordered left to right, so flat spans face +Y) */
+    const loft = (rows: typeof nodes, section: Section, mat: THREE.Material): THREE.Mesh => {
+      const pos: number[] = [];
+      const idx: number[] = [];
+      let cols = 0;
+      rows.forEach((nd, i) => {
+        const pts = section(nd);
+        cols = pts.length;
+        for (const [lat, h] of pts) pos.push(nd.pos.x + nd.right.x * lat, nd.pos.y + h, nd.pos.z + nd.right.z * lat);
+        if (i === 0) return;
+        for (let k = 0; k < cols - 1; k++) {
+          const a = (i - 1) * cols + k;
+          pushUpwardQuad(idx, a, a + 1, a + cols, a + cols + 1);
+        }
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat);
+      group.add(mesh);
+      return mesh;
+    };
+    const archFracs = Array.from({ length: 13 }, (_, k) => -Math.cos((k / 12) * Math.PI));
+    const latAt = (nd: (typeof nodes)[number], f: number) => wallL(nd) + ((f + 1) / 2) * (wallR(nd) - wallL(nd));
+    loft(tun, (nd) => archFracs.map((f) => [latAt(nd, f), archH(f)] as [number, number]), tunnelInnerMat);
+    loft(tun, (nd) => [[wallR(nd), -0.5], [wallR(nd), springH]], tunnelInnerMat);
+    const roof = loft(tun, (nd) => [[wallL(nd) - 0.5, roofH], [wallR(nd) + 0.5, roofH]], tunnelOuterMat);
+    roof.castShadow = true;
+    loft(tun, (nd) => [[wallL(nd) - 0.5, springH - 0.3], [wallL(nd) - 0.5, roofH]], tunnelOuterMat);
+    loft(tun, (nd) => [[wallR(nd) + 0.5, -4], [wallR(nd) + 0.5, roofH]], tunnelOuterMat);
+
+    const tunnelBannerMat = new THREE.MeshStandardMaterial({
+      map: createBridgeBannerTexture('TUNNEL · MONTE-CARLO'), roughness: 0.4,
+    });
+    for (const nd of [tun[0], tun[tun.length - 1]]) {
+      // Portal face closing the gap between the arch and the roof slab, with a banner on top
+      const face = new THREE.Shape();
+      face.moveTo(wallL(nd) - 0.5, roofH);
+      face.lineTo(wallL(nd) - 0.5, springH);
+      for (const f of archFracs) face.lineTo(latAt(nd, f), archH(f));
+      face.lineTo(wallR(nd) + 0.5, springH);
+      face.lineTo(wallR(nd) + 0.5, roofH);
+      const portal = new THREE.Group();
+      portal.position.copy(nd.pos);
+      portal.rotation.y = Math.atan2(-nd.tangent.x, -nd.tangent.z);
+      const banner = new THREE.Mesh(new THREE.BoxGeometry(14, 1.9, 0.5), [
+        pillarMat, pillarMat, pillarMat, pillarMat, tunnelBannerMat, tunnelBannerMat,
+      ]);
+      banner.position.y = roofH + 0.95;
+      portal.add(new THREE.Mesh(new THREE.ShapeGeometry(face), tunnelOuterMat), banner);
+      group.add(portal);
+    }
+
+    const tunPillars: THREE.Matrix4[] = [];
+    const tunLeds: THREE.Matrix4[] = [];
+    tun.forEach((nd, i) => {
+      const yaw = Math.atan2(-nd.tangent.x, -nd.tangent.z);
+      const at = (lat: number, h: number, sx: number, sy: number, sz: number) =>
+        composeMatrix(nd.pos.x + nd.right.x * lat, nd.pos.y + h, nd.pos.z + nd.right.z * lat, 0, yaw, 0, sx, sy, sz);
+      if (i % 2 === 0) {
+        tunPillars.push(at(wallL(nd), springH / 2 - 1, 0.9, springH + 2, 1.1));
+        tunPillars.push(at(wallR(nd), springH / 2, 0.5, springH, 0.9));
+      }
+      for (const f of [-0.36, 0.36]) tunLeds.push(at(latAt(nd, f), archH(f) - 0.1, 0.5, 0.12, 2.5));
+    });
+    addInstanced(unitBox, tunnelOuterMat, tunPillars);
+    addInstanced(unitBox, new THREE.MeshBasicMaterial({ color: 0xfff0cf, toneMapped: false }), tunLeds);
+
+    // --- 9e. Port Hercule & the Mediterranean: drifting azure water with moored multi-deck superyachts ---
+    const waterTex = createWaterTexture();
+    waterTex.repeat.set(terrainSize / 34, terrainSize / 34);
+    const waterGeo = new THREE.PlaneGeometry(terrainSize, terrainSize);
+    waterGeo.rotateX(-Math.PI / 2);
+    const water = new THREE.Mesh(
+      waterGeo,
+      new THREE.MeshStandardMaterial({ map: waterTex, color: 0xcfeaff, roughness: 0.16, metalness: 0.3 })
+    );
+    water.position.set(centerX, seaY, centerZ);
+    water.onBeforeRender = () => {
+      const t = performance.now() * 0.001;
+      waterTex.offset.set((t * 0.012) % 1, Math.sin(t * 0.35) * 0.03);
+    };
+    group.add(water);
+
+    // Hull outline in plan view (+Y = bow), extruded upward
+    const hullShape = new THREE.Shape();
+    hullShape.moveTo(-4, -20);
+    hullShape.lineTo(4, -20);
+    hullShape.lineTo(4.3, 2);
+    hullShape.quadraticCurveTo(3.8, 14, 0, 22);
+    hullShape.quadraticCurveTo(-3.8, 14, -4.3, 2);
+    hullShape.closePath();
+    const hullGeo = new THREE.ExtrudeGeometry(hullShape, { depth: 1, bevelEnabled: false, curveSegments: 8 });
+    hullGeo.rotateX(-Math.PI / 2);
+    const yHull: THREE.Matrix4[] = [];
+    const yStripe: THREE.Matrix4[] = [];
+    const yTeak: THREE.Matrix4[] = [];
+    const yDecks: THREE.Matrix4[] = [];
+    const yGlass: THREE.Matrix4[] = [];
+    for (const f of [0.725, 0.742, 0.759, 0.776, 0.828, 0.85, 0.872, 0.894, 0.91]) {
+      if (yHull.length === 8) break;
+      const nd = nodes[Math.floor(f * n)];
+      const s = 0.85 + ((yHull.length * 37) % 5) * 0.08;
+      const lat = -(nd.leftBarrierDist + 9 + 20 * s); // stern-to against the quay, bow out to sea
+      const c = nd.pos.clone().addScaledVector(nd.right, lat);
+      const ends = [-14 * s, 0, 14 * s].map((o) => c.clone().addScaledVector(nd.right, o));
+      if (ends.some((e) => !inSea(e.x, e.z) || !clearOfTrack(e.x, e.z, 8) || !isFree(e.x, e.z, 8))) continue;
+      ends.forEach((e) => occupied.push({ x: e.x, z: e.z, r: 8 }));
+      const base = composeMatrix(c.x, seaY, c.z, 0, Math.atan2(nd.right.x, nd.right.z), 0, s, s, s);
+      const part = (y: number, z: number, sx: number, sy: number, sz: number) =>
+        base.clone().multiply(composeMatrix(0, y, z, 0, 0, 0, sx, sy, sz));
+      yHull.push(part(-0.8, 0, 1, 4, 1));
+      yStripe.push(part(0.25, 0, 1.015, 0.4, 1.008));
+      yTeak.push(part(3.2, 0, 0.94, 0.08, 0.95));
+      // Three stepped decks (local -Z = bow), each with a wrap-around dark glass band, plus radar arch and mast
+      yDecks.push(part(4.4, 3, 7, 2.4, 23), part(6.8, 4.5, 6, 2.2, 16), part(8.9, 5.5, 4.8, 1.8, 9));
+      yDecks.push(part(10.5, 7, 4.2, 0.3, 1.4), part(11.6, 7, 0.3, 3.4, 0.5));
+      yGlass.push(part(4.6, 2.9, 7.1, 1.0, 23.1), part(7.0, 4.4, 6.1, 1.0, 16.1), part(9.1, 5.4, 4.9, 0.8, 9.1));
+    }
+    const yachtMat = new THREE.MeshStandardMaterial({ color: 0xfafcff, roughness: 0.22, metalness: 0.1 });
+    addInstanced(hullGeo, yachtMat, yHull);
+    addInstanced(hullGeo, new THREE.MeshStandardMaterial({ color: 0x14305c, roughness: 0.4 }), yStripe);
+    addInstanced(hullGeo, new THREE.MeshStandardMaterial({ color: 0xb98a56, roughness: 0.8 }), yTeak);
+    addInstanced(unitBox, yachtMat, yDecks);
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x0e1a28, roughness: 0.1, metalness: 0.6 }), yGlass);
+
+    // --- 9f. Belle Epoque casino facing the hilltop plaza (outside of T4) ---
+    const casNd = nodes[Math.floor(0.341 * n)];
+    const casLat = -(casNd.leftBarrierDist + 20);
+    const casino = new THREE.Group();
+    casino.position.copy(casNd.pos).addScaledVector(casNd.right, casLat);
+    casino.position.y = casNd.pos.y - 1.2;
+    casino.rotation.y = Math.atan2(-casNd.tangent.x, -casNd.tangent.z);
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xf0dfba, roughness: 0.8 });
+    const copperMat = new THREE.MeshStandardMaterial({ color: 0x5fa08a, roughness: 0.5, metalness: 0.35 });
+    const casFrontMat = new THREE.MeshStandardMaterial({ map: createCasinoTexture(), roughness: 0.75 });
+    const casSignMat = new THREE.MeshStandardMaterial({ map: createBridgeBannerTexture('CASINO · MONTE-CARLO'), roughness: 0.4 });
+    const addCas = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], x: number, y: number, z: number) => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      casino.add(mesh);
+    };
+    addCas(new THREE.BoxGeometry(22, 12, 50), creamMat, -0.5, -6, 0);
+    addCas(new THREE.BoxGeometry(20, 14, 46), [casFrontMat, creamMat, creamMat, creamMat, creamMat, creamMat], 0, 7, 0);
+    addCas(new THREE.BoxGeometry(21.5, 1, 47.5), creamMat, 0, 14.5, 0);
+    addCas(new THREE.BoxGeometry(0.5, 2.6, 20), [casSignMat, creamMat, creamMat, creamMat, creamMat, creamMat], 10.4, 16.3, 0);
+    const domeGeo = new THREE.SphereGeometry(4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+    for (const tz of [-15, 15]) {
+      addCas(new THREE.BoxGeometry(7, 22, 7), creamMat, 7, 11, tz);
+      addCas(domeGeo, copperMat, 7, 22, tz);
+      addCas(new THREE.CylinderGeometry(0.1, 0.4, 5, 8), copperMat, 7, 27.5, tz);
+    }
+    group.add(casino);
+    casino.updateMatrix();
+    for (const cz of [-16, 0, 16]) {
+      const c = new THREE.Vector3(0, 0, cz).applyMatrix4(casino.matrix);
+      occupied.push({ x: c.x, z: c.z, r: 13 });
+    }
+
+    // --- 9g. Pastel Riviera apartment blocks terraced up the hillside (instanced, terracotta hip roofs) ---
+    const pastels = [0xf6e3bd, 0xe9bd78, 0xdf9a72, 0xf0c5ae, 0xf7eab4, 0xf5f0e6, 0xd9a05b].map((c) => new THREE.Color(c));
+    const aptBodies: THREE.Matrix4[] = [];
+    const aptRoofs: THREE.Matrix4[] = [];
+    const aptCols: THREE.Color[] = [];
+    const aptRanges: Array<[number, number, 1 | -1]> = [
+      [0.12, 0.485, -1], [0.12, 0.485, 1], [0.49, 0.8, 1], [0, 0.11, -1],
+    ];
+    for (let row = 0; row < 4; row++) {
+      for (const [p0, p1, side] of aptRanges) {
+        for (let i = Math.floor(p0 * n); i < p1 * n; i += 2) {
+          const nd = nodes[i];
+          const hash = Math.sin(i * 12.9898 + side * 78.233 + row * 37.719) * 43758.5453;
+          const rnd = hash - Math.floor(hash);
+          const frontage = 15 + rnd * 9;
+          const depth = 12 + ((rnd * 7) % 1) * 5;
+          const height = 15 + ((rnd * 13) % 1) * 17;
+          const lat = side * ((side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + 6 + depth / 2 + row * 25);
+          const c = nd.pos.clone().addScaledVector(nd.right, lat);
+          if (!isFree(c.x, c.z, frontage / 2)) continue;
+          let clear = true;
+          for (let k = 0; k < 9 && clear; k++) {
+            const a = ((k % 3) - 1) * depth * 0.5;
+            const b = (Math.floor(k / 3) - 1) * frontage * 0.5;
+            const x = c.x + nd.right.x * a + nd.tangent.x * b;
+            const z = c.z + nd.right.z * a + nd.tangent.z * b;
+            clear = clearOfTrack(x, z, 4.5) && !inSea(x, z);
+          }
+          if (!clear) continue;
+          occupied.push({ x: c.x, z: c.z, r: frontage / 2 });
+          const yaw = Math.atan2(-nd.tangent.x, -nd.tangent.z);
+          const gy = terrainHeightAt(c.x, c.z);
+          const below = 7; // foundations sunk into the slope
+          aptBodies.push(composeMatrix(c.x, gy + (height - below) / 2, c.z, 0, yaw, 0, depth, height + below, frontage));
+          aptRoofs.push(composeMatrix(c.x, gy + height + 1.5, c.z, 0, yaw, 0, depth + 1.4, 3, frontage + 1.4));
+          aptCols.push(pastels[Math.floor(rnd * 97) % pastels.length]);
+        }
+      }
+    }
+    const aptFacadeMat = new THREE.MeshStandardMaterial({ map: createApartmentTexture(), roughness: 0.85 });
+    const aptRoofGeo = new THREE.CylinderGeometry(0.28, Math.SQRT1_2, 1, 4);
+    aptRoofGeo.rotateY(Math.PI / 4);
+    addInstanced(unitBox, aptFacadeMat, aptBodies, group, aptCols);
+    addInstanced(aptRoofGeo, new THREE.MeshStandardMaterial({ color: 0xb65a38, roughness: 0.85, flatShading: true }), aptRoofs);
+  }
+
   // --- 10. 150m / 100m / 50m Braking Marker Boards ---
   const boardTextures: Record<number, THREE.CanvasTexture> = {
     150: createBrakingBoardTexture(150),
@@ -1697,19 +2107,20 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
         const hash = Math.sin(i * 12.9898 + side * 78.233 + r * 37.719) * 43758.5453;
         const rnd = hash - Math.floor(hash);
         if (onMainStraight && r === 0 && rnd < 0.72) continue;
-        if (rnd < 0.24) continue;
+        if (rnd < (isMonacoTrack ? 0.55 : 0.24)) continue; // Monaco: only scattered street trees between buildings
 
         const distOut = barrierDist + 7.5 + r * 20 + rnd * 18;
         const px = nd.pos.x + nd.right.x * side * distOut;
         const pz = nd.pos.z + nd.right.z * side * distOut;
         const check = circuit.samplePoint(px, pz);
         const nearestBarrier = check.lateralOffset >= 0 ? nodes[check.index].rightBarrierDist : nodes[check.index].leftBarrierDist;
-        if (Math.abs(check.lateralOffset) < nearestBarrier + 5.5) continue;
-        if (isSpaTrack && !isFree(px, pz, 3)) continue; // keep the Ardennes forest out of Spa grandstands/pits
+        if (Math.abs(check.lateralOffset) < nearestBarrier + (isMonacoTrack ? 8 : 5.5)) continue;
+        if ((isSpaTrack || isMonacoTrack) && !isFree(px, pz, 3)) continue; // keep trees out of grandstands/pits/buildings
+        if (inSea(px, pz)) continue;
 
         treePlacements.push({
           x: px,
-          y: check.height - 0.5,
+          y: isMonacoTrack ? terrainHeightAt(px, pz) : check.height - 0.5,
           z: pz,
           scale: 0.85 + rnd * 0.75,
           rotY: rnd * Math.PI * 2,
@@ -1985,7 +2396,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     }
     addInstanced(unitBox, new THREE.MeshStandardMaterial({ map: createStoneWallTexture(), roughness: 0.96 }), wallMats);
     addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x8a8273, roughness: 0.9 }), copingMats);
-  } else if (!isSpaTrack) {
+  } else if (circuit.def.id === 'redbullring') {
     // 12d. Giant stylised steel Bull monument on a grassy infield knoll
     const bullX = 170;
     const bullZ = -260;
@@ -2138,7 +2549,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       addFlag(p.x, nd.pos.y - 1.5, p.z, Math.atan2(-nd.tangent.x, -nd.tangent.z) + Math.PI / 2);
     }
   } else {
-    // 12j. Belgian tricolour flags along the Spa main-straight outer fence (skipping grandstands)
+    // 12j. Belgian / Monegasque flags along the Spa / Monaco main-straight outer fence (skipping grandstands)
     for (let i = 0; i < 120; i += 9) {
       const nd = nodes[i];
       const p = nd.pos.clone().addScaledVector(nd.right, nd.rightBarrierDist + 2.6);
@@ -2198,7 +2609,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     const side: 1 | -1 = nd.curvature > 0 ? -1 : 1;
     const lat = (side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + 3.2;
     const p = nd.pos.clone().addScaledVector(nd.right, side * lat);
-    if (!clearOfTrack(p.x, p.z, 2.4) || !isFree(p.x, p.z, 3)) continue;
+    if (nd.isTunnel || !clearOfTrack(p.x, p.z, 2.4) || !isFree(p.x, p.z, 3)) continue;
     const base = composeMatrix(p.x, nd.pos.y - 2.0, p.z, 0, Math.atan2(-nd.tangent.x, -nd.tangent.z), 0);
     for (const lx of [-0.9, 0.9]) {
       for (const lz of [-0.9, 0.9]) mLegs.push(base.clone().multiply(composeMatrix(lx, 3.9, lz, 0, 0, 0, 0.14, 7.8, 0.14)));
@@ -2223,7 +2634,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     for (const side of [outside, -outside as 1 | -1]) {
       const lat = (side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + 15;
       const p = nd.pos.clone().addScaledVector(nd.right, side * lat);
-      if (!clearOfTrack(p.x, p.z, 10) || !isFree(p.x, p.z, 5)) continue;
+      if (!clearOfTrack(p.x, p.z, 10) || !isFree(p.x, p.z, 5) || inSea(p.x, p.z)) continue;
       const gy = terrainHeightAt(p.x, p.z);
       const yaw = Math.atan2(-nd.tangent.x, -nd.tangent.z);
       sBodies.push(composeMatrix(p.x, gy + 14, p.z, 0, yaw, 0, 3.4, 30, 3.4));
@@ -2237,14 +2648,14 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   addInstanced(unitBox, standShellMat, sPlinths);
   addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0xe10600, emissive: 0x7a0000, roughness: 0.4 }), sCaps);
 
-  // Austrian (RBR) / Belgian (Spa) banner flags; arrays stay empty on Monza
+  // Austrian (RBR) / Belgian (Spa) / Monegasque (Monaco) banner flags; arrays stay empty on Monza
   addInstanced(new THREE.CylinderGeometry(0.07, 0.1, 1, 6), steelMat, flagPoleMats);
   const flagGeo = new THREE.PlaneGeometry(3.2, 2.1);
   flagGeo.translate(1.6, 0, 0);
   addInstanced(
     flagGeo,
     new THREE.MeshStandardMaterial({
-      map: isSpaTrack ? createBelgianFlagTexture() : createAustrianFlagTexture(),
+      map: isSpaTrack ? createBelgianFlagTexture() : isMonacoTrack ? createMonacoFlagTexture() : createAustrianFlagTexture(),
       side: THREE.DoubleSide,
       roughness: 0.8,
     }),
@@ -2261,6 +2672,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   for (let i = 0; i < peakCount; i++) {
     const ang = (i / peakCount) * Math.PI * 2;
     const rad = Math.max(spanX, spanZ) * 0.62 + (i % 3) * 180;
+    if (inSea(centerX + Math.cos(ang) * rad, centerZ + Math.sin(ang) * rad)) continue; // open sea horizon
     const h = (isSpaTrack ? 95 : isAlpine ? 185 : 85) + ((i * 53) % 135);
     const w = 240 + ((i * 29) % 150);
     const peak = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6), mountainMat);
