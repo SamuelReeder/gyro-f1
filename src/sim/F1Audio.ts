@@ -116,6 +116,40 @@ function createAsymmetricClipCurve(): Float32Array<ArrayBuffer> {
   return curve;
 }
 
+/** Seamlessly looping pink (1/f) noise, the spectral basis of a distant stadium crowd. */
+function createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  const len = Math.floor(ctx.sampleRate * seconds);
+  const fade = Math.floor(ctx.sampleRate * 0.25);
+  const raw = new Float32Array(len + fade);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  for (let i = 0; i < raw.length; i++) {
+    // Paul Kellet's refined white -> pink filter
+    const w = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + w * 0.0555179;
+    b1 = 0.99332 * b1 + w * 0.0750759;
+    b2 = 0.969 * b2 + w * 0.153852;
+    b3 = 0.8665 * b3 + w * 0.3104856;
+    b4 = 0.55 * b4 + w * 0.5329522;
+    b5 = -0.7616 * b5 - w * 0.016898;
+    raw[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+    b6 = w * 0.115926;
+  }
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  data.set(raw.subarray(0, len));
+  // Equal-power crossfade of the overrun into the head so the loop point never clicks
+  for (let i = 0; i < fade; i++) {
+    const a = (i / fade) * Math.PI * 0.5;
+    data[i] = raw[i] * Math.sin(a) + raw[len + i] * Math.cos(a);
+  }
+  return buf;
+}
+
+const SPEED_OF_SOUND = 343; // m/s
+const RIVAL_FLYBY_RANGE_M = 25;
+/** Ambience updates arrive every rendered frame; without one for this long (pause) the layer fades itself out. */
+const AMBIENCE_HOLD_SEC = 0.25;
+
 /**
  * Procedural Web Audio modern Formula 1 1.6L V6 Turbo-Hybrid Power Unit synthesizer
  * with dynamic 3-path exhaust resonance, load-dependent asymmetric saturation,
@@ -189,11 +223,25 @@ export class F1Audio {
   private nextBottomScrapeTime = 0;
   private lastImpactId = 0;
 
+  // AI rival Doppler fly-by (V6 harmonics + air whoosh) & grandstand crowd ambience
+  private rivalOsc: OscillatorNode | null = null;
+  private rivalToneFilter: BiquadFilterNode | null = null;
+  private rivalWhooshFilter: BiquadFilterNode | null = null;
+  private rivalGain: GainNode | null = null;
+  private rivalAudible = false;
+  private rivalPassSpeed = 0; // held closing speed (m/s)
+  private rivalLastTime = 0;
+  private crowdFilter: BiquadFilterNode | null = null;
+  private crowdGain: GainNode | null = null;
+  private crowdAudible = false;
+
   // Dynamic state tracking for real gearshift & overrun events
   private hasPrevGear = false;
   private prevGear = 1;
   private lastShiftTime = -1;
   private downshiftBlipUntil = -1;
+  private lastDownshiftTime = -1;
+  private downshiftChain = 0; // consecutive rapid downshifts
   private nextCrackleTime = 0;
 
   public enabled = true;
@@ -489,7 +537,60 @@ export class F1Audio {
     tunnelDelayR.connect(tunnelMerger, 0, 1);
     tunnelMerger.connect(tunnelWetGain).connect(master);
 
+    // AI rival fly-by: V6 bank + air whoosh, both band-passed and Doppler-shifted in updateRivalFlyby()
+    const rivalOsc = ctx.createOscillator();
+    rivalOsc.setPeriodicWave(waveBankB);
+    rivalOsc.frequency.value = 160;
+    const rivalToneFilter = ctx.createBiquadFilter();
+    rivalToneFilter.type = 'bandpass';
+    rivalToneFilter.frequency.value = 900;
+    rivalToneFilter.Q.value = 0.9;
+    const rivalWhooshFilter = ctx.createBiquadFilter();
+    rivalWhooshFilter.type = 'bandpass';
+    rivalWhooshFilter.frequency.value = 700;
+    rivalWhooshFilter.Q.value = 0.8;
+    const rivalWhooshMix = ctx.createGain();
+    rivalWhooshMix.gain.value = 0.6;
+    const rivalGain = ctx.createGain();
+    rivalGain.gain.value = 0;
+    rivalOsc.connect(rivalToneFilter).connect(rivalGain);
+    mkLoopNoise().connect(rivalWhooshFilter).connect(rivalWhooshMix).connect(rivalGain);
+    rivalGain.connect(master);
+
+    // Grandstand crowd: low-passed pink noise with a vocal-range lift and a slow, uneven cheer swell
+    const crowdSrc = ctx.createBufferSource();
+    crowdSrc.buffer = createPinkNoiseBuffer(ctx, 5);
+    crowdSrc.loop = true;
+    const crowdHp = ctx.createBiquadFilter();
+    crowdHp.type = 'highpass';
+    crowdHp.frequency.value = 180;
+    const crowdVoice = ctx.createBiquadFilter();
+    crowdVoice.type = 'peaking';
+    crowdVoice.frequency.value = 620;
+    crowdVoice.Q.value = 0.8;
+    crowdVoice.gain.value = 7;
+    const crowdFilter = ctx.createBiquadFilter();
+    crowdFilter.type = 'lowpass';
+    crowdFilter.frequency.value = 800;
+    crowdFilter.Q.value = 0.5;
+    const crowdSwell = ctx.createGain();
+    crowdSwell.gain.value = 0.8;
+    const crowdGain = ctx.createGain();
+    crowdGain.gain.value = 0;
+    crowdSrc.connect(crowdHp).connect(crowdVoice).connect(crowdFilter).connect(crowdSwell).connect(crowdGain);
+    crowdGain.connect(master);
+    for (const [hz, depth] of [[0.43, 0.13], [1.7, 0.07]]) {
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = hz;
+      const lfoDepth = ctx.createGain();
+      lfoDepth.gain.value = depth;
+      lfo.connect(lfoDepth).connect(crowdSwell.gain);
+      lfo.start();
+    }
+
     // Start all continuous sources synchronously
+    rivalOsc.start();
+    crowdSrc.start();
     oscBankA.start();
     oscBankB.start();
     oscHalf.start();
@@ -530,6 +631,12 @@ export class F1Audio {
     this.rainSprayFilter = rainSprayFilter;
     this.rainSprayGain = rainSprayGain;
     this.tunnelWetGain = tunnelWetGain;
+    this.rivalOsc = rivalOsc;
+    this.rivalToneFilter = rivalToneFilter;
+    this.rivalWhooshFilter = rivalWhooshFilter;
+    this.rivalGain = rivalGain;
+    this.crowdFilter = crowdFilter;
+    this.crowdGain = crowdGain;
     this.initialized = true;
   }
 
@@ -678,6 +785,30 @@ export class F1Audio {
   }
 
   /**
+   * Rapid high-RPM downshifts: a short volley of unburnt-fuel exhaust pops, each a filtered noise crack
+   * over a sub-bass thump. Every further downshift in quick succession adds pops and punch.
+   */
+  private triggerDownshiftPops(now: number, rpmNorm: number, throttle: number, chain: number): void {
+    const heat = clamp((rpmNorm - 0.32) / 0.28, 0, 1);
+    if (heat <= 0) return;
+    const amp = (0.45 + heat * 0.3 + chain * 0.1) * (1 - throttle * 0.6);
+    const pops = 2 + Math.round(heat * 1.5) + Math.min(chain, 2);
+
+    let st = now + 0.035; // land just behind the rev-match bark
+    for (let i = 0; i < pops; i++) {
+      const decay = 1 - (i / pops) * 0.5;
+      const peak = amp * decay * (0.75 + Math.random() * 0.5);
+      const f = 340 + Math.random() * 460;
+      this.playNoiseBurst(st, 0.022 + Math.random() * 0.02, 'bandpass', f, f * 0.55, 1.6, 0.85 * peak);
+      this.playNoiseBurst(st, 0.009, 'bandpass', 2100 + Math.random() * 900, 1500, 1.2, 0.26 * peak);
+      if (i % 2 === 0) this.playToneSweep(st, 'sine', 125, 48, 0.055, 0.4 * peak);
+      st += 0.026 + Math.random() * 0.04;
+    }
+    // The regular overrun burble picks up once the volley is done
+    this.nextCrackleTime = Math.max(this.nextCrackleTime, st + 0.03);
+  }
+
+  /**
    * Subtle off-throttle exhaust overrun crackle / burble pulse (like F1 overrun decel).
    */
   private triggerOverrunCrackle(now: number, intensity: number): void {
@@ -808,6 +939,77 @@ export class F1Audio {
     }
   }
 
+  /**
+   * Glides an ambience layer to `level`, then pre-schedules its own fade to true zero in case updates stop.
+   * Each call replaces the fade scheduled by the one before.
+   */
+  private driveAmbience(gain: AudioParam, level: number, now: number, tc: number): void {
+    const fadeAt = level > 0 ? now + AMBIENCE_HOLD_SEC : now;
+    gain.cancelScheduledValues(now);
+    if (level > 0) gain.setTargetAtTime(level, now, tc);
+    gain.setTargetAtTime(0, fadeAt, tc);
+    gain.setValueAtTime(0, fadeAt + tc * 10);
+  }
+
+  /**
+   * Doppler pass-by of the nearest AI car; call every frame. Silent beyond 25 m.
+   * @param nearestDistMeters distance to the nearest rival (Infinity when there is none)
+   * @param closingSpeedMps rate the gap is shrinking: positive = approaching, negative = receding
+   * @param rivalRpmNorm rival engine speed, 0 = idle .. 1 = limiter
+   */
+  public updateRivalFlyby(nearestDistMeters: number, closingSpeedMps: number, rivalRpmNorm: number): void {
+    if (!this.initialized || !this.ctx || !this.enabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const prox = clamp(1 - (nearestDistMeters >= 0 ? nearestDistMeters : Infinity) / RIVAL_FLYBY_RANGE_M, 0, 1);
+    if (prox <= 0) {
+      if (this.rivalAudible) this.driveAmbience(this.rivalGain!.gain, 0, now, 0.06);
+      this.rivalAudible = false;
+      this.rivalPassSpeed = 0;
+      return;
+    }
+
+    const closing = clamp(Number.isFinite(closingSpeedMps) ? closingSpeedMps : 0, -120, 120);
+    const rpmNorm = clamp(Number.isFinite(rivalRpmNorm) ? rivalRpmNorm : 0.7, 0, 1);
+
+    // Closing speed crosses zero at the exact moment of the pass, so hold its recent peak for loudness
+    const dt = this.rivalAudible ? Math.max(0, now - this.rivalLastTime) : 0;
+    this.rivalPassSpeed = Math.max(Math.abs(closing), this.rivalPassSpeed * Math.exp(-dt / 0.7));
+    this.rivalLastTime = now;
+
+    const doppler = SPEED_OF_SOUND / (SPEED_OF_SOUND - closing);
+    const fCrank = (75 + rpmNorm * 145) * doppler;
+    const tc = this.rivalAudible ? 0.035 : 0.001; // no audible pitch glide from the previous rival
+    this.rivalOsc!.frequency.setTargetAtTime(fCrank, now, tc);
+    this.rivalToneFilter!.frequency.setTargetAtTime(fCrank * 4.5, now, tc);
+    this.rivalWhooshFilter!.frequency.setTargetAtTime((450 + prox * 900) * doppler, now, tc);
+
+    // A rival merely sitting alongside is a murmur; a fast pass swells
+    const rush = clamp(this.rivalPassSpeed / 22, 0, 1);
+    this.driveAmbience(this.rivalGain!.gain, Math.pow(prox, 1.5) * (0.12 + rush * 0.88) * 0.5, now, 0.04);
+    this.rivalAudible = true;
+  }
+
+  /**
+   * Grandstand cheer when blasting past at speed; call every frame. Silent below 100 km/h.
+   * @param nearGrandstandIntensity 0 = no stand nearby .. 1 = right in front of the main grandstand
+   */
+  public updateCrowdAmbience(nearGrandstandIntensity: number, speedKmh: number): void {
+    if (!this.initialized || !this.ctx || !this.enabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const near = clamp(Number.isFinite(nearGrandstandIntensity) ? nearGrandstandIntensity : 0, 0, 1);
+    const pace = clamp(((Number.isFinite(speedKmh) ? speedKmh : 0) - 100) / 180, 0, 1);
+    const excitement = near * pace * pace * (3 - 2 * pace);
+    if (excitement <= 0) {
+      if (this.crowdAudible) this.driveAmbience(this.crowdGain!.gain, 0, now, 0.35);
+      this.crowdAudible = false;
+      return;
+    }
+    // A louder crowd is also a brighter one
+    this.crowdFilter!.frequency.setTargetAtTime(700 + excitement * 800, now, 0.2);
+    this.driveAmbience(this.crowdGain!.gain, excitement * 0.16, now, 0.22);
+    this.crowdAudible = true;
+  }
+
   public update(t: CarTelemetry): void {
     // Track impact ids even while muted so stale crashes never replay on unmute
     const impact = t.damage ? t.damage.lastImpact : null;
@@ -837,7 +1039,11 @@ export class F1Audio {
           this.triggerUpshiftCutAndPop(now, throttle);
           this.lastShiftTime = now;
         } else if (gear < this.prevGear && gear >= 1) {
+          const rapid = this.lastDownshiftTime >= 0 && now - this.lastDownshiftTime < 0.5;
+          this.downshiftChain = rapid ? Math.min(3, this.downshiftChain + 1) : 0;
+          this.lastDownshiftTime = now;
           this.triggerDownshiftBlip(now, rpmNorm);
+          this.triggerDownshiftPops(now, rpmNorm, throttle, this.downshiftChain);
           this.lastShiftTime = now;
         }
       }
