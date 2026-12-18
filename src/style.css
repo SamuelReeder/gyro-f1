@@ -172,6 +172,7 @@ body,
 
 #hud-root.immersive .timing-minimal,
 #hud-root.immersive .hud-bottom-minimal,
+#hud-root.immersive .damage-badge,
 #hud-root.immersive .icon-circle:not(#btn-fullscreen) {
   opacity: 0;
   pointer-events: none;
@@ -433,6 +434,66 @@ body,
 
 .hairline-fill.throttle {
   background: var(--green);
+}
+
+/* Invisible-until-damaged micro car silhouette tucked under the timing strip */
+.damage-badge {
+  position: absolute;
+  top: calc(max(10px, env(safe-area-inset-top)) + 38px);
+  left: max(16px, env(safe-area-inset-left));
+  width: 20px;
+  height: 32px;
+  opacity: 0;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85));
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+
+.damage-badge.visible {
+  opacity: 0.88;
+}
+
+.damage-badge svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.damage-badge [data-dmg] {
+  fill: rgba(255, 255, 255, 0.2);
+  transition: fill 0.25s;
+}
+
+.damage-badge [data-dmg].dmg-warn {
+  fill: var(--amber);
+}
+
+.damage-badge [data-dmg].dmg-crit {
+  fill: #ff2a2a;
+}
+
+/* Frosted terminal-damage repair pill above the telemetry dock */
+.terminal-pill {
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ff5a52;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(10, 13, 20, 0.66);
+  border: 1px solid rgba(255, 58, 50, 0.6);
+  box-shadow: 0 0 14px rgba(225, 6, 0, 0.28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.1s, background 0.15s;
+}
+
+.terminal-pill:active {
+  transform: scale(0.96);
+  background: rgba(40, 12, 14, 0.8);
 }
 
 /* Invisible until tapped shift feedback */

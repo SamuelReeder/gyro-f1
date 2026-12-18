@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import './style.css';
 import { GyroController } from './controls/GyroController';
 import { Circuit, TrackId } from './sim/Circuit';
-import { BrakingAssistLevel, F1Physics, TcLevel } from './sim/F1Physics';
+import { BrakingAssistLevel, CarDamageState, DamageMode, F1Physics, TcLevel } from './sim/F1Physics';
 import { F1Audio } from './sim/F1Audio';
 import { buildCircuitScene, BuiltTrackScene } from './render/TrackBuilder';
 import { CameraMode, F1Cockpit } from './render/F1Cockpit';
+import { VFXManager } from './render/VFXManager';
 
 type PedalMode = 'brake-tilt' | 'two-way' | 'sliders';
 type AssistPreset = 'rookie' | 'sport' | 'sim';
@@ -132,6 +133,9 @@ const cockpit = new F1Cockpit();
 scene.add(cockpit.root);
 scene.add(cockpit.smokeGroup);
 
+const vfx = new VFXManager();
+scene.add(vfx.group);
+
 const gyro = new GyroController();
 const audio = new F1Audio();
 
@@ -148,6 +152,12 @@ let headX = 0;
 let headY = 0;
 let headZ = 0;
 let headLookYaw = 0;
+
+// Crash impact camera jolt (decays over IMPACT_SHAKE_DUR)
+const IMPACT_SHAKE_DUR = 0.35;
+let impactShake = 0;
+let impactShakeAge = IMPACT_SHAKE_DUR;
+let lastProcessedImpactId = 0;
 
 // --- DOM Elements ---
 const landscapeStage = document.getElementById('landscape-stage')!;
@@ -175,6 +185,10 @@ const elBarRpm = document.getElementById('bar-rpm') as HTMLDivElement;
 const elBarBrake = document.getElementById('bar-brake') as HTMLDivElement;
 const elBarThrottle = document.getElementById('bar-throttle') as HTMLDivElement;
 const btnCam = document.getElementById('btn-cam')!;
+const elDamageBadge = document.getElementById('hud-damage-badge')!;
+const elTerminalPill = document.getElementById('hud-terminal-pill')!;
+const damageZoneEls = Array.from(elDamageBadge.querySelectorAll<SVGElement>('[data-dmg]'));
+const damageZoneCls = damageZoneEls.map(() => '');
 
 const paddleLeft = document.getElementById('paddle-left')!;
 const paddleRight = document.getElementById('paddle-right')!;
@@ -386,6 +400,7 @@ function switchTrack(trackId: TrackId): void {
   builtTrack.racingLineMesh.visible = setRacingLine.checked;
   scene.add(builtTrack.group);
   physics.setCircuit(circuit);
+  vfx.clearSkids();
 
   lapNumber = 1;
   lapTimeSec = 0;
@@ -535,6 +550,9 @@ function syncSegButtons(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-tc]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tc === physics.settings.tractionControl);
   });
+  document.querySelectorAll<HTMLButtonElement>('[data-damage-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.damageMode === physics.settings.damageMode);
+  });
 }
 
 function syncSettingsFromDrawer(): void {
@@ -623,6 +641,16 @@ document.querySelectorAll<HTMLButtonElement>('[data-tc]').forEach((btn) => {
   });
 });
 
+document.querySelectorAll<HTMLButtonElement>('[data-damage-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.damageMode as DamageMode;
+    if (mode === 'off' || mode === 'reduced' || mode === 'sim') {
+      physics.settings.damageMode = mode;
+      syncSegButtons();
+    }
+  });
+});
+
 [rngLock, rngPitch, setSteerAssist, setRacingLine, setAbs, setAutoShift, setHorizonLock, setInvertPedals, setHalo, setAudio].forEach(
   (el) => el.addEventListener('input', syncSettingsFromDrawer)
 );
@@ -681,6 +709,12 @@ document.getElementById('btn-reset')!.addEventListener('click', () => {
   showToast('RESET ON TRACK');
 });
 
+elTerminalPill.addEventListener('click', (e) => {
+  e.stopPropagation();
+  physics.resetToNearestTrack();
+  showToast('CAR REPAIRED · RESET ON TRACK');
+});
+
 document.getElementById('btn-settings')!.addEventListener('click', () => {
   settingsDrawer.classList.remove('drawer-hidden');
 });
@@ -698,6 +732,67 @@ document.getElementById('btn-recal-drawer')!.addEventListener('click', () => {
 
 // Initialize default Rookie assists cleanly
 applyAssistPreset('rookie');
+
+// --- Crash Feedback (VFX burst, camera jolt, toast, damage badge) ---
+const DETACH_TOASTS: Array<[string, string]> = [
+  ['noseCone', 'NOSE DETACHED'],
+  ['frontWingLeft', 'FRONT WING DAMAGED'],
+  ['frontWingRight', 'FRONT WING DAMAGED'],
+  ['rearWing', 'REAR WING DAMAGED'],
+  ['floor', 'FLOOR DAMAGED'],
+  ['sidepodLeft', 'SIDEPOD DAMAGED'],
+  ['sidepodRight', 'SIDEPOD DAMAGED'],
+  ['suspensionFL', 'SUSPENSION DAMAGED'],
+  ['suspensionFR', 'SUSPENSION DAMAGED'],
+  ['suspensionRL', 'SUSPENSION DAMAGED'],
+  ['suspensionRR', 'SUSPENSION DAMAGED'],
+];
+
+function processImpact(d: CarDamageState, yaw: number, speedMs: number): void {
+  const imp = d.lastImpact;
+  if (!imp || imp.id === lastProcessedImpactId) return;
+  lastProcessedImpactId = imp.id;
+
+  vfx.triggerCrashBurst({
+    worldX: imp.worldX,
+    worldY: imp.worldY,
+    worldZ: imp.worldZ,
+    normalX: imp.normalX,
+    normalZ: imp.normalZ,
+    carVx: -Math.sin(yaw) * speedMs,
+    carVz: -Math.cos(yaw) * speedMs,
+    severity: imp.severity,
+    detachedParts: imp.detachedParts,
+  });
+
+  const residual = 1 - Math.min(1, impactShakeAge / IMPACT_SHAKE_DUR);
+  impactShake = Math.max(impactShake * residual * residual, 0.3 + 0.7 * imp.severity);
+  impactShakeAge = 0;
+
+  const parts = imp.detachedParts;
+  if (parts.length === 0) return;
+  if (d.terminalCrash && parts.some((p) => p.startsWith('wheel'))) {
+    showToast('TERMINAL CRASH · TAP RESET');
+    return;
+  }
+  const hit = DETACH_TOASTS.find(([k]) => parts.includes(k));
+  if (hit) showToast(hit[1]);
+}
+
+function updateDamageHud(d: CarDamageState): void {
+  elDamageBadge.classList.toggle('visible', d.overall >= 0.05);
+  elTerminalPill.classList.toggle('hidden', !d.terminalCrash);
+  const vals = d as unknown as Record<string, number>;
+  damageZoneEls.forEach((el, i) => {
+    const key = el.dataset.dmg!;
+    const v = key === 'floor' ? Math.max(d.floor, d.sidepodLeft, d.sidepodRight) : vals[key];
+    const cls = v >= 0.65 ? 'dmg-crit' : v >= 0.2 ? 'dmg-warn' : '';
+    if (cls === damageZoneCls[i]) return;
+    if (damageZoneCls[i]) el.classList.remove(damageZoneCls[i]);
+    if (cls) el.classList.add(cls);
+    damageZoneCls[i] = cls;
+  });
+}
 
 // --- Main Loop (240 Hz Fixed Physics + Horizon-Locked Rendering) ---
 let lastFrameTime = performance.now();
@@ -779,6 +874,8 @@ function animate(now: number): void {
 
   const t = physics.telemetry;
   cockpit.update(t, ctrl.visualWheelAngleDeg, frameDt, now);
+  processImpact(t.damage, t.yaw, t.speedMs);
+  vfx.update(t, frameDt);
   builtTrack.updateDynamicRacingLine(t.trackSample.index, t.speedMs);
 
   // Driver/T-Cam G-force head shift + apex look-in
@@ -789,12 +886,22 @@ function animate(now: number): void {
   headZ += (Math.max(-0.035, Math.min(0.035, t.gLong * 0.008 * gScale)) - headZ) * hAlpha;
   headLookYaw += (-ctrl.steer * (cameraMode === 'tcam' ? 0.045 : 0.075) - headLookYaw) * Math.min(1, frameDt * 8);
 
+  // Crash jolt: quadratic-decay multi-frequency shake (~13 Hz) over IMPACT_SHAKE_DUR
+  if (impactShakeAge < IMPACT_SHAKE_DUR) impactShakeAge += frameDt;
+  const shakeU = Math.min(1, impactShakeAge / IMPACT_SHAKE_DUR);
+  const shakeAmp = impactShake * (1 - shakeU) * (1 - shakeU);
+  const st = now * 0.001;
+  const shakeX = shakeAmp * 0.055 * Math.sin(st * 83);
+  const shakeY = shakeAmp * 0.04 * Math.sin(st * 97 + 1.3);
+  const shakePitch = shakeAmp * 0.028 * Math.sin(st * 89 + 0.7);
+  const shakeRoll = shakeAmp * 0.032 * Math.sin(st * 71 + 2.1);
+
   if (cameraMode === 'tcam') {
     // F1 25 Default TV Pod (T-Cam) above airbox looking cleanly over helmet, halo, sidepods & front tires!
-    cameraRig.position.set(headX, 1.46 + headY, 0.28 + headZ);
+    cameraRig.position.set(headX + shakeX, 1.46 + headY + shakeY, 0.28 + headZ);
   } else {
     // First-person cockpit eye view (with center Halo column invisible!)
-    cameraRig.position.set(headX, 0.84 + headY, -0.20 + headZ);
+    cameraRig.position.set(headX + shakeX, 0.84 + headY + shakeY, -0.20 + headZ);
   }
 
   // Dynamic subtle speed FOV boost (+4.5° at 330 km/h like F1 25!)
@@ -809,8 +916,8 @@ function animate(now: number): void {
   camera.rotation.order = 'YXZ';
   camera.rotation.y = headLookYaw;
   const basePitch = cameraMode === 'tcam' ? -0.165 : -0.055;
-  camera.rotation.x = basePitch + cockpit.gradePitch + t.pitchVisualRad * 0.45;
-  camera.rotation.z = ctrl.horizonRollRad;
+  camera.rotation.x = basePitch + cockpit.gradePitch + t.pitchVisualRad * 0.45 + shakePitch;
+  camera.rotation.z = ctrl.horizonRollRad + shakeRoll;
 
   // Keep sky dome & real-time sun shadow frustum centered on the car!
   skyDome.position.set(t.x, t.y, t.z);
@@ -826,6 +933,7 @@ function animate(now: number): void {
     elLapTime.textContent = formatLapTime(lapTimeSec);
     elSpeed.textContent = String(Math.round(t.speedKmh));
     elGear.textContent = t.gear === 0 ? 'N' : t.gear === -1 ? 'R' : String(t.gear);
+    updateDamageHud(t.damage);
 
     const rpmPct = Math.max(0, Math.min(100, ((t.rpm - 4500) / (t.maxRpm - 4500)) * 100));
     elBarRpm.style.width = `${rpmPct.toFixed(1)}%`;

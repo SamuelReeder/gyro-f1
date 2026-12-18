@@ -92,8 +92,24 @@
             </div>
           </div>
 
+          <!-- Invisible-until-damaged micro car damage silhouette (nose up) -->
+          <div id="hud-damage-badge" class="damage-badge" aria-label="Car damage">
+            <svg viewBox="0 0 40 64">
+              <rect data-dmg="frontWingLeft" x="3" y="2" width="16" height="4" rx="1" />
+              <rect data-dmg="frontWingRight" x="21" y="2" width="16" height="4" rx="1" />
+              <path data-dmg="noseCone" d="M18.6 7h2.8l1.6 14h-6z" />
+              <rect data-dmg="suspensionFL" x="6" y="10" width="7" height="11" rx="1.6" />
+              <rect data-dmg="suspensionFR" x="27" y="10" width="7" height="11" rx="1.6" />
+              <path data-dmg="floor" d="M16 22h8l4 6v17l-3.5 6h-9L12 45V28z" />
+              <rect data-dmg="suspensionRL" x="5" y="41" width="7.5" height="12" rx="1.6" />
+              <rect data-dmg="suspensionRR" x="27.5" y="41" width="7.5" height="12" rx="1.6" />
+              <rect data-dmg="rearWing" x="10" y="55" width="20" height="5" rx="1" />
+            </svg>
+          </div>
+
           <!-- Compact bottom micro-telemetry strip hugged tightly to lower edge -->
           <div class="hud-bottom-minimal">
+            <button id="hud-terminal-pill" class="terminal-pill hidden">TERMINAL DAMAGE · TAP TO REPAIR</button>
             <div id="hud-status-pill" class="status-pill hidden">DRS</div>
             <div class="telemetry-dock">
               <div class="micro-speed-row mono">
@@ -248,6 +264,15 @@
                     <button class="seg-btn" data-tc="off">OFF</button>
                     <button class="seg-btn" data-tc="med">MED</button>
                     <button class="seg-btn active" data-tc="full">FULL</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">DAMAGE</span>
+                  <div class="seg-group">
+                    <button class="seg-btn" data-damage-mode="off">OFF</button>
+                    <button class="seg-btn" data-damage-mode="reduced">REDUCED</button>
+                    <button class="seg-btn active" data-damage-mode="sim">SIM</button>
                   </div>
                 </div>
 
