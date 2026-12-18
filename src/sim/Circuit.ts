@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type TrackId = 'monza' | 'redbullring' | 'spa' | 'monaco';
+export type TrackId = 'monza' | 'redbullring' | 'spa' | 'monaco' | 'silverstone';
 export type SurfaceType = 'asphalt' | 'kerb' | 'offtrack';
 export type RunoffType = 'grass' | 'asphalt' | 'gravel';
 
@@ -63,6 +63,9 @@ export interface TrackNode {
   rightBarrierDist: number;
   leftRunoffType: RunoffType;
   rightRunoffType: RunoffType;
+  /** Lateral distance (m) beyond which the runoff turns into a deep gravel trap; Infinity when there is none */
+  leftGravelFrom: number;
+  rightGravelFrom: number;
   isMonzaEscapeZone: boolean;
   /** True along the covered Monaco Tunnel section (false on every other circuit) */
   isTunnel: boolean;
@@ -90,6 +93,7 @@ export interface BrakingBoard {
  * 2. Red Bull Ring, Spielberg (Austrian GP, ~4.32 km, 65m elevation change)
  * 3. Circuit de Spa-Francorchamps (Belgian GP, ~7.0 km, ~100m Ardennes elevation change)
  * 4. Circuit de Monaco, Monte Carlo (Monaco GP, ~3.34 km, 40m harbour-to-Casino elevation change)
+ * 5. Silverstone Circuit (British GP, ~5.89 km, ~12m of gentle rolling airfield elevation)
  */
 export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
   monza: {
@@ -544,6 +548,338 @@ export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
     ],
     drsZones: [{ startProgress: 0.01, endProgress: 0.1 }],
   },
+
+  silverstone: {
+    id: 'silverstone',
+    name: 'Silverstone GP',
+    country: 'Great Britain',
+    halfWidth: 7.4,
+    runoffHalfWidth: 20.0,
+    alpineMountains: false,
+    controlPoints: [
+      // Hamilton Straight (Start/Finish, heading -Z)
+      [1.82, 4, 0],
+      [0, 4.07, -18.92],
+      [0, 4.13, -38.09],
+      [0, 4.25, -83.71],
+      [0, 4.34, -129.36],
+      [0, 4.42, -175.01],
+      [0, 4.5, -220.66],
+      [0, 4.58, -266.31],
+      [0, 4.67, -311.95],
+      [0, 4.78, -357.6],
+      [0, 4.88, -403.08],
+      [1.36, 4.92, -422.03],
+
+      // T1 Abbey (fast right)
+      [3.39, 4.95, -440.59],
+      [7.11, 4.98, -458.51],
+      [13.05, 4.99, -475.48],
+      [21.47, 5, -491.26],
+      [32.28, 4.99, -505.74],
+      [45.07, 4.96, -519],
+      [59.3, 4.9, -531.23],
+      [74.46, 4.83, -542.72],
+      [90.14, 4.74, -553.73],
+      [127.68, 4.5, -579.35],
+
+      // T2 Farm (flat-out left)
+      [143.17, 4.38, -590.55],
+      [158, 4.26, -602.45],
+      [171.79, 4.15, -615.39],
+      [184.17, 4.03, -629.6],
+      [194.84, 3.92, -645.14],
+      [203.57, 3.8, -661.94],
+      [210.64, 3.66, -679.65],
+      [216.53, 3.51, -697.9],
+      [221.66, 3.36, -716.45],
+      [232.55, 2.98, -760.76],
+      [243.25, 2.59, -805.12],
+      [247.9, 2.44, -823.78],
+
+      // T3 Village (tight right)
+      [251.8, 2.32, -838.4],
+      [255.11, 2.24, -848.88],
+      [259.38, 2.16, -858.83],
+      [265.78, 2.09, -867],
+      [274.57, 2.02, -871.74],
+      [284.57, 1.95, -872.7],
+      [294.67, 1.88, -870.22],
+      [304.36, 1.81, -865.43],
+      [317.01, 1.7, -857.18],
+      [332.72, 1.58, -846.04],
+      [348.39, 1.46, -834.82],
+
+      // T4 The Loop (slow left hairpin)
+      [360.88, 1.38, -826.22],
+      [370.25, 1.32, -820.63],
+      [379.79, 1.28, -816.45],
+      [389.16, 1.24, -814.82],
+      [397.6, 1.22, -816.69],
+      [404.12, 1.2, -822.25],
+      [408.22, 1.2, -830.66],
+      [409.9, 1.21, -840.72],
+      [409.61, 1.22, -851.41],
+      [407.02, 1.24, -866.15],
+      [401.79, 1.29, -884.62],
+      [395.4, 1.35, -902.78],
+
+      // T5 Aintree (flat left)
+      [388, 1.42, -920.55],
+      [379.55, 1.5, -937.85],
+      [370.06, 1.59, -954.59],
+      [361.81, 1.66, -967.34],
+      [352.61, 1.73, -979.32],
+      [341.83, 1.8, -989.49],
+      [329, 1.88, -996.56],
+      [314.55, 1.98, -1000.29],
+      [299.58, 2.08, -1002.47],
+
+      // Wellington Straight (DRS zone 1)
+      [280.44, 2.22, -1004.45],
+      [234.97, 2.61, -1008.4],
+      [189.49, 3.05, -1012.23],
+      [144, 3.51, -1016.04],
+      [98.51, 3.98, -1019.84],
+      [53.02, 4.42, -1023.65],
+      [7.53, 4.81, -1027.49],
+      [-37.96, 5.14, -1031.35],
+      [-83.44, 5.49, -1035.19],
+      [-128.94, 5.83, -1038.97],
+      [-174.44, 6.14, -1042.65],
+      [-219.95, 6.4, -1046.2],
+      [-265.46, 6.56, -1049.67],
+      [-310.94, 6.59, -1052.52],
+
+      // T6 Brooklands (long left)
+      [-326.01, 6.56, -1052.41],
+      [-340.86, 6.5, -1050.71],
+      [-355.21, 6.42, -1046.73],
+      [-368.65, 6.32, -1040.19],
+      [-380.67, 6.22, -1031.39],
+      [-390.51, 6.12, -1020.45],
+      [-395.67, 6.05, -1011.14],
+      [-398.98, 5.95, -997.2],
+      [-397.6, 5.87, -982.83],
+      [-392.37, 5.81, -968.97],
+      [-385.03, 5.77, -955.76],
+      [-374.9, 5.71, -939.38],
+
+      // T7 Luffield (long right hairpin)
+      [-367.13, 5.67, -926.32],
+      [-360.24, 5.63, -912.85],
+      [-355.27, 5.59, -898.75],
+      [-353.42, 5.55, -884.11],
+      [-355.34, 5.52, -869.58],
+      [-361.04, 5.49, -856.14],
+      [-370.28, 5.46, -845.01],
+      [-382.46, 5.44, -837.28],
+      [-396.47, 5.42, -833.49],
+      [-411.09, 5.41, -833.65],
+      [-425.18, 5.4, -837.6],
+      [-437.8, 5.4, -845],
+      [-448.09, 5.42, -855.4],
+      [-455.6, 5.46, -868.07],
+      [-460.62, 5.51, -882.17],
+      [-464.19, 5.57, -896.89],
+      [-468.05, 5.67, -915.75],
+      [-476.98, 5.95, -960.52],
+
+      // T8 Woodcote (flat right)
+      [-484.89, 6.28, -1005.41],
+      [-486.83, 6.42, -1024.48],
+      [-487.36, 6.56, -1043.61],
+      [-486.47, 6.7, -1062.74],
+      [-484.32, 6.84, -1081.78],
+      [-480.98, 6.96, -1100.63],
+      [-476.26, 7.08, -1119.07],
+      [-469.81, 7.2, -1136.87],
+      [-461.46, 7.33, -1153.83],
+      [-451.35, 7.46, -1169.86],
+      [-439.81, 7.59, -1185.01],
+
+      // National Pits Straight
+      [-427.24, 7.73, -1199.45],
+      [-414.02, 7.86, -1213.39],
+      [-381.49, 8.19, -1245.36],
+      [-348.37, 8.5, -1276.76],
+      [-315.02, 8.79, -1307.94],
+      [-281.53, 9.04, -1338.95],
+      [-247.87, 9.25, -1369.78],
+      [-213.98, 9.46, -1400.36],
+      [-179.72, 9.66, -1430.43],
+      [-164.98, 9.74, -1442.67],
+
+      // T9 Copse (very fast right)
+      [-149.89, 9.81, -1454.31],
+      [-134.3, 9.87, -1464.98],
+      [-118.08, 9.92, -1474.27],
+      [-101.2, 9.96, -1481.78],
+      [-83.74, 9.99, -1487.11],
+      [-65.9, 10, -1489.96],
+      [-47.95, 9.99, -1490.13],
+      [-30.17, 9.97, -1487.56],
+      [-12.76, 9.94, -1482.43],
+      [4.15, 9.89, -1475.09],
+
+      // Run to Maggotts
+      [20.56, 9.83, -1466.04],
+      [36.53, 9.76, -1455.79],
+      [52.14, 9.69, -1444.72],
+      [87.95, 9.51, -1416.61],
+      [122.36, 9.35, -1386.7],
+      [155.23, 9.23, -1355.1],
+      [186.56, 9.2, -1321.96],
+      [216.67, 9.3, -1287.66],
+      [246.11, 9.5, -1252.78],
+      [275.44, 9.77, -1217.81],
+      [288.05, 9.89, -1203.27],
+
+      // T10-T11 Maggotts (fast left-right)
+      [301.09, 10.02, -1189.18],
+      [314.87, 10.14, -1175.9],
+      [329.62, 10.27, -1163.8],
+      [345.41, 10.38, -1153.09],
+      [362.05, 10.49, -1143.7],
+      [378.96, 10.58, -1134.9],
+      [391.91, 10.65, -1127.57],
+      [403.87, 10.71, -1119.17],
+      [414.35, 10.78, -1109.24],
+      [423.09, 10.84, -1097.71],
+      [430.21, 10.9, -1084.86],
+      [437.59, 10.98, -1067.4],
+      [444.05, 11.06, -1049.34],
+
+      // T12-T13 Becketts (left-right)
+      [450.44, 11.13, -1031.21],
+      [457.46, 11.2, -1013.38],
+      [465.75, 11.28, -996.25],
+      [475.88, 11.35, -980.37],
+      [485.42, 11.41, -969.13],
+      [496.35, 11.46, -959.34],
+      [508.56, 11.52, -951.11],
+      [525.39, 11.59, -942.72],
+      [543, 11.66, -935.65],
+      [556.8, 11.71, -929.97],
+      [569.92, 11.77, -923.3],
+      [581.81, 11.83, -915.07],
+      [591.93, 11.9, -905.03],
+      [599.84, 11.97, -893.29],
+      [605.26, 12.03, -880.17],
+      [608.11, 12.09, -866.14],
+      [608.53, 12.13, -851.64],
+      [606.86, 12.17, -837],
+      [602.49, 12.2, -818.57],
+      [596.53, 12.2, -800.39],
+
+      // T14 Chapel (left onto the straight)
+      [589.99, 12.18, -782.34],
+      [583.9, 12.14, -764.2],
+      [579.27, 12.09, -745.78],
+      [576.81, 12.04, -727.04],
+      [576.71, 11.97, -708.07],
+
+      // Hangar Straight (DRS zone 2)
+      [578.28, 11.9, -689.02],
+      [580.73, 11.82, -669.97],
+      [587.61, 11.63, -624.86],
+      [594.76, 11.37, -579.78],
+      [602, 11.07, -534.71],
+      [609.26, 10.73, -489.64],
+      [616.48, 10.35, -444.57],
+      [623.6, 9.94, -399.48],
+      [630.66, 9.51, -354.38],
+      [637.74, 8.99, -309.28],
+      [644.92, 8.38, -264.2],
+      [652.31, 7.71, -219.15],
+      [659.91, 7, -174.14],
+      [666.67, 6.28, -129.02],
+      [671.62, 5.59, -83.66],
+      [674.94, 4.95, -38.14],
+
+      // T15 Stowe (heavy-braking right)
+      [677.32, 4.31, 7.43],
+      [677.86, 4.04, 26.63],
+      [677.37, 3.78, 45.7],
+      [675.66, 3.57, 60.49],
+      [672.28, 3.37, 74.81],
+      [666.96, 3.17, 88.4],
+      [659.62, 2.98, 100.96],
+      [650.39, 2.8, 112.19],
+      [639.5, 2.63, 121.78],
+      [627.23, 2.48, 129.41],
+      [613.87, 2.33, 134.8],
+      [599.76, 2.18, 137.77],
+      [585.29, 2.03, 138.31],
+      [570.79, 1.88, 136.56],
+      [556.48, 1.73, 132.86],
+
+      // Vale
+      [538.76, 1.54, 126.12],
+      [521.32, 1.35, 118.18],
+      [479.82, 0.97, 99.36],
+      [461.91, 0.84, 92.32],
+      [443.72, 0.73, 86.02],
+      [425.29, 0.66, 80.47],
+      [406.66, 0.61, 75.62],
+      [361.99, 0.6, 66.36],
+      [317.02, 0.63, 58.52],
+      [272.18, 0.67, 49.97],
+      [227.66, 0.72, 40.11],
+
+      // T16-T18 Club chicane (left, then long right)
+      [216.84, 0.73, 38.33],
+      [206.36, 0.75, 38.58],
+      [197.05, 0.77, 42.24],
+      [189.79, 0.78, 49.33],
+      [184.86, 0.8, 58.69],
+      [181.56, 0.83, 69.11],
+      [178.44, 0.88, 79.68],
+      [174.21, 0.95, 89.72],
+      [168.17, 1.04, 98.48],
+      [160.12, 1.14, 105.04],
+      [150.41, 1.25, 108.7],
+      [139.8, 1.37, 109.67],
+      [124.95, 1.55, 108.16],
+      [110.18, 1.74, 104.85],
+      [91.84, 1.99, 99.11],
+      [74.07, 2.23, 91.81],
+      [57.08, 2.46, 82.88],
+      [41.12, 2.75, 72.29],
+      [29.62, 3.01, 62.72],
+      [19.83, 3.28, 51.88],
+      [12.35, 3.53, 39.69],
+      [7.12, 3.75, 26.43],
+      [2.92, 3.95, 8.59],
+    ],
+    corners: [
+      { name: 'HAMILTON STRAIGHT', startProgress: 0.0, endProgress: 0.073 },
+      { name: 'T1 ABBEY', startProgress: 0.073, endProgress: 0.108 },
+      { name: 'T2 FARM', startProgress: 0.108, endProgress: 0.154 },
+      { name: 'T3 VILLAGE', startProgress: 0.154, endProgress: 0.178 },
+      { name: 'T4 THE LOOP', startProgress: 0.178, endProgress: 0.206 },
+      { name: 'T5 AINTREE', startProgress: 0.206, endProgress: 0.232 },
+      { name: 'WELLINGTON STRAIGHT', startProgress: 0.232, endProgress: 0.333 },
+      { name: 'T6 BROOKLANDS', startProgress: 0.333, endProgress: 0.366 },
+      { name: 'T7 LUFFIELD', startProgress: 0.366, endProgress: 0.415 },
+      { name: 'T8 WOODCOTE', startProgress: 0.415, endProgress: 0.457 },
+      { name: 'NATIONAL PITS STRAIGHT', startProgress: 0.457, endProgress: 0.52 },
+      { name: 'T9 COPSE', startProgress: 0.52, endProgress: 0.555 },
+      { name: 'MAGGOTTS APPROACH', startProgress: 0.555, endProgress: 0.618 },
+      { name: 'T10-11 MAGGOTTS', startProgress: 0.618, endProgress: 0.656 },
+      { name: 'T12-13 BECKETTS', startProgress: 0.656, endProgress: 0.71 },
+      { name: 'T14 CHAPEL', startProgress: 0.71, endProgress: 0.732 },
+      { name: 'HANGAR STRAIGHT', startProgress: 0.732, endProgress: 0.846 },
+      { name: 'T15 STOWE', startProgress: 0.846, endProgress: 0.89 },
+      { name: 'VALE', startProgress: 0.89, endProgress: 0.942 },
+      { name: 'T16-18 CLUB', startProgress: 0.942, endProgress: 0.995 },
+      { name: 'HAMILTON STRAIGHT', startProgress: 0.995, endProgress: 1.0 },
+    ],
+    drsZones: [
+      { startProgress: 0.236, endProgress: 0.325 }, // Wellington Straight
+      { startProgress: 0.738, endProgress: 0.838 }, // Hangar Straight
+    ],
+  },
 };
 
 export class Circuit {
@@ -570,6 +906,8 @@ export class Circuit {
 
     const controlVecs = this.def.controlPoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     const curve = new THREE.CatmullRomCurve3(controlVecs, true, 'centripetal', 0.5);
+    // Silverstone packs dense corner points next to long straights: resolve arc length finely so nodes stay evenly spaced
+    if (trackId === 'silverstone') curve.arcLengthDivisions = 4000;
 
     const pts = curve.getSpacedPoints(this.numSamples);
     pts.pop();
@@ -626,6 +964,8 @@ export class Circuit {
         rightBarrierDist: this.runoffHalfWidth,
         leftRunoffType: 'grass',
         rightRunoffType: 'grass',
+        leftGravelFrom: Infinity,
+        rightGravelFrom: Infinity,
         isMonzaEscapeZone: false,
         isTunnel: false,
         leftRunoffWidth: this.runoffHalfWidth,
@@ -663,13 +1003,14 @@ export class Circuit {
 
   /**
    * Configures authentic per-section barrier distances, open paved escape zones,
-   * and outer gravel traps for Monza, Red Bull Ring, Spa and Monaco, with curvature-safe inner clamping.
+   * and outer gravel traps for Monza, Red Bull Ring, Spa, Monaco and Silverstone, with curvature-safe inner clamping.
    */
   private configureRunoffsAndBarriers(): void {
     const n = this.nodes.length;
     const isMonza = this.def.id === 'monza';
     const isSpa = this.def.id === 'spa';
     const isMonaco = this.def.id === 'monaco';
+    const isSilverstone = this.def.id === 'silverstone';
 
     for (let i = 0; i < n; i++) {
       const nd = this.nodes[i];
@@ -781,6 +1122,47 @@ export class Circuit {
           // T10-11 Nouvelle Chicane (left-right): escape road straight on, outside right
           rightDist = 18.0;
         }
+      } else if (isSilverstone) {
+        // Silverstone: broad airfield verges, then one zone per corner outside: [from, to, side, barrier, type, gravelFrom]
+        // gravelFrom turns the outer part of a paved runoff into a gravel trap, as rebuilt at the real circuit
+        leftDist = 22.0;
+        rightDist = 20.0;
+        if (p < 0.062 || p > 0.988) {
+          // Hamilton Straight: pit wall on the right (infield), grandstands on the left
+          rightDist = 15.0;
+          rightType = 'asphalt';
+        }
+        const zones: Array<[number, number, 1 | -1, number, RunoffType, number]> = [
+          [0.07, 0.115, -1, 46, 'asphalt', Infinity], // T1 Abbey
+          [0.118, 0.146, 1, 26, 'asphalt', Infinity], // T2 Farm
+          [0.15, 0.181, -1, 38, 'asphalt', 26], // T3 Village
+          [0.183, 0.208, 1, 32, 'asphalt', Infinity], // T4 The Loop
+          [0.183, 0.203, -1, 13, 'grass', Infinity], // T4 The Loop infield (tight inside the hairpin)
+          [0.212, 0.232, 1, 28, 'asphalt', Infinity], // T5 Aintree
+          [0.322, 0.36, 1, 48, 'asphalt', 30], // T6 Brooklands
+          [0.364, 0.418, -1, 46, 'asphalt', 24], // T7 Luffield
+          [0.424, 0.462, -1, 28, 'asphalt', Infinity], // T8 Woodcote
+          [0.516, 0.572, -1, 58, 'asphalt', 36], // T9 Copse
+          [0.612, 0.716, -1, 36, 'asphalt', 22], // T10-13 Maggotts / Becketts
+          [0.612, 0.734, 1, 36, 'asphalt', 22], // T10-14 Maggotts / Becketts / Chapel
+          [0.838, 0.896, -1, 60, 'asphalt', 36], // T15 Stowe
+          [0.934, 0.957, 1, 34, 'asphalt', Infinity], // T16 Club (left)
+          [0.952, 0.985, -1, 44, 'asphalt', 28], // T17-18 Club (long right)
+        ];
+        const pad = 0.008; // surfaces run past the wide section so paving and gravel taper out with the barrier flare
+        for (const [from, to, side, dist, type, gravelFrom] of zones) {
+          if (p < from - pad || p > to + pad) continue;
+          const wide = p >= from && p <= to;
+          if (side === 1) {
+            if (wide) rightDist = dist;
+            rightType = type;
+            nd.rightGravelFrom = Math.min(nd.rightGravelFrom, gravelFrom);
+          } else {
+            if (wide) leftDist = dist;
+            leftType = type;
+            nd.leftGravelFrom = Math.min(nd.leftGravelFrom, gravelFrom);
+          }
+        }
       } else {
         // Red Bull Ring (Spielberg, Austria)
         if (p < 0.165 || p > 0.985) {
@@ -837,7 +1219,8 @@ export class Circuit {
     }
 
     // 1. Smooth section-to-section barrier flares so walls transition organically
-    for (let pass = 0; pass < 10; pass++) {
+    const flarePasses = isSilverstone ? 30 : 10; // wider runoffs need a longer, shallower flare
+    for (let pass = 0; pass < flarePasses; pass++) {
       const nextL = new Float32Array(n);
       const nextR = new Float32Array(n);
       for (let i = 0; i < n; i++) {
@@ -1131,7 +1514,8 @@ export class Circuit {
       lateralOffset > 0
         ? a.rightBarrierDist + (b.rightBarrierDist - a.rightBarrierDist) * t
         : a.leftBarrierDist + (b.leftBarrierDist - a.leftBarrierDist) * t;
-    const sideRunoffType = lateralOffset > 0 ? nd.rightRunoffType : nd.leftRunoffType;
+    const inGravelTrap = absLat > (lateralOffset > 0 ? nd.rightGravelFrom : nd.leftGravelFrom);
+    const sideRunoffType = inGravelTrap ? 'gravel' : lateralOffset > 0 ? nd.rightRunoffType : nd.leftRunoffType;
 
     let surface: SurfaceType = 'asphalt';
     let frictionMul = 1.0;
