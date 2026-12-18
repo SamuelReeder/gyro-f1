@@ -50,6 +50,7 @@
                 <div class="lap-line mono">
                   <span class="lap-badge">L<span id="hud-lap">1</span></span>
                   <span id="hud-laptime">0:00.00</span>
+                  <span id="hud-delta" class="delta-badge hidden"></span>
                   <span id="hud-best-wrap" class="best-wrap hidden">
                     PB <span id="hud-best">--:--.--</span>
                   </span>
@@ -107,6 +108,18 @@
             </svg>
           </div>
 
+          <!-- F1 5-Red-Lights start pod (tap to skip) -->
+          <div id="start-lights" class="start-lights hidden" aria-label="Start lights">
+            <span class="sl-led"></span>
+            <span class="sl-led"></span>
+            <span class="sl-led"></span>
+            <span class="sl-led"></span>
+            <span class="sl-led"></span>
+          </div>
+
+          <!-- Whisper-quiet vector corner minimap -->
+          <canvas id="hud-minimap" class="hud-minimap" width="112" height="112"></canvas>
+
           <!-- Compact bottom micro-telemetry strip hugged tightly to lower edge -->
           <div class="hud-bottom-minimal">
             <button id="hud-terminal-pill" class="terminal-pill hidden">TERMINAL DAMAGE · TAP TO REPAIR</button>
@@ -130,6 +143,10 @@
                   <div id="bar-throttle" class="hairline-fill throttle"></div>
                 </div>
               </div>
+              <button id="hud-ers" class="ers-pill" title="ERS Overtake (X)" aria-label="ERS Overtake">
+                <span class="ers-label">ERS</span>
+                <span class="ers-hairline"><span id="bar-ers" class="ers-fill"></span></span>
+              </button>
             </div>
           </div>
 
@@ -299,6 +316,24 @@
                   </button>
                 </div>
 
+                <div class="seg-row">
+                  <span class="seg-label">TIME</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-tod="day">DAY</button>
+                    <button class="seg-btn" data-tod="sunset">SUNSET</button>
+                    <button class="seg-btn" data-tod="night">NIGHT</button>
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <span class="seg-label">TIRES</span>
+                  <div class="seg-group">
+                    <button class="seg-btn active" data-tire="soft">SOFT</button>
+                    <button class="seg-btn" data-tire="medium">MED</button>
+                    <button class="seg-btn" data-tire="hard">HARD</button>
+                  </div>
+                </div>
+
                 <div class="setting-checks">
                   <label class="toggle-chip">
                     <input type="checkbox" id="set-steer-assist" checked />
@@ -331,6 +366,18 @@
                   <label class="toggle-chip">
                     <input type="checkbox" id="set-audio" checked />
                     <span>Sound</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-ghost" checked />
+                    <span>Ghost Car</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-minimap" checked />
+                    <span>Minimap</span>
+                  </label>
+                  <label class="toggle-chip">
+                    <input type="checkbox" id="set-ai" checked />
+                    <span>AI Traffic</span>
                   </label>
                 </div>
 

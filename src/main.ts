@@ -7,6 +7,11 @@ import { F1Audio } from './sim/F1Audio';
 import { buildCircuitScene, BuiltTrackScene } from './render/TrackBuilder';
 import { CameraMode, F1Cockpit } from './render/F1Cockpit';
 import { VFXManager } from './render/VFXManager';
+import { AtmosphereManager, TimeOfDay } from './render/AtmosphereManager';
+import { GhostCar } from './sim/GhostCar';
+import { TrackMinimap } from './ui/Minimap';
+import { AICarManager, AIDot } from './sim/AICars';
+import type { TireCompound } from './sim/TireERSModel';
 
 type PedalMode = 'brake-tilt' | 'two-way' | 'sliders';
 type AssistPreset = 'rookie' | 'sport' | 'sim';
@@ -34,74 +39,6 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x7eb4e6);
-scene.fog = new THREE.FogExp2(0xa5cce9, 0.00042);
-
-// Rich sunlit sky dome with soft afternoon clouds & sun halo
-const skyCanvas = document.createElement('canvas');
-skyCanvas.width = 512;
-skyCanvas.height = 256;
-const skyCtx = skyCanvas.getContext('2d')!;
-const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 256);
-skyGrad.addColorStop(0.0, '#123e84');
-skyGrad.addColorStop(0.32, '#3d7fc6');
-skyGrad.addColorStop(0.47, '#89bee8');
-skyGrad.addColorStop(0.515, '#e8f1fa');
-skyGrad.addColorStop(0.54, '#6e846e');
-skyGrad.addColorStop(1.0, '#273828');
-skyCtx.fillStyle = skyGrad;
-skyCtx.fillRect(0, 0, 512, 256);
-
-// Soft warm sun glow in sky
-const sunGlow = skyCtx.createRadialGradient(145, 76, 4, 145, 76, 68);
-sunGlow.addColorStop(0.0, 'rgba(255, 252, 232, 0.95)');
-sunGlow.addColorStop(0.25, 'rgba(255, 238, 195, 0.45)');
-sunGlow.addColorStop(1.0, 'rgba(255, 238, 195, 0)');
-skyCtx.fillStyle = sunGlow;
-skyCtx.fillRect(60, 0, 170, 150);
-
-// Stylized high-altitude cirrus/cumulus cloud streaks
-for (let c = 0; c < 34; c++) {
-  const cx = (c * 97) % 512;
-  const cy = 62 + ((c * 31) % 52);
-  const rx = 24 + ((c * 17) % 44);
-  const ry = 4 + ((c * 7) % 9);
-  const cg = skyCtx.createRadialGradient(cx, cy, 2, cx, cy, rx);
-  cg.addColorStop(0.0, 'rgba(255, 255, 255, 0.45)');
-  cg.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
-  skyCtx.save();
-  skyCtx.translate(cx, cy);
-  skyCtx.scale(1, ry / rx);
-  skyCtx.fillStyle = cg;
-  skyCtx.beginPath();
-  skyCtx.arc(0, 0, rx, 0, Math.PI * 2);
-  skyCtx.fill();
-  skyCtx.restore();
-}
-
-const skyTex = new THREE.CanvasTexture(skyCanvas);
-skyTex.colorSpace = THREE.SRGBColorSpace;
-const skyDome = new THREE.Mesh(
-  new THREE.SphereGeometry(2200, 32, 20),
-  new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
-);
-scene.add(skyDome);
-
-// Procedural Sky IBL Environment Map (makes metallic red F1 paint, carbon & helmet visor reflect the sky!)
-try {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.add(
-    new THREE.Mesh(
-      new THREE.SphereGeometry(50, 20, 12),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide })
-    )
-  );
-  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  pmrem.dispose();
-} catch {
-  // Safe fallback if PMREM unsupported
-}
 
 const hemiLight = new THREE.HemisphereLight(0xe4f2ff, 0x3b523b, 1.05);
 scene.add(hemiLight);
@@ -122,6 +59,9 @@ sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
+// Day / Sunset / Night sky dome, fog, IBL environment & car-following sun
+const atmosphere = new AtmosphereManager(scene, renderer, hemiLight, sunLight);
+
 // --- Circuit & Simulation Modules ---
 let activeTrackId: TrackId = 'monza';
 let circuit = new Circuit(activeTrackId);
@@ -135,6 +75,13 @@ scene.add(cockpit.smokeGroup);
 
 const vfx = new VFXManager();
 scene.add(vfx.group);
+
+const ghost = new GhostCar();
+scene.add(ghost.mesh);
+ghost.loadForTrack(activeTrackId);
+
+const aiCars = new AICarManager(circuit);
+scene.add(aiCars.group);
 
 const gyro = new GyroController();
 const audio = new F1Audio();
@@ -179,6 +126,14 @@ const elLapTime = document.getElementById('hud-laptime')!;
 const elBestWrap = document.getElementById('hud-best-wrap')!;
 const elBest = document.getElementById('hud-best')!;
 const elStatusPill = document.getElementById('hud-status-pill')!;
+const elDelta = document.getElementById('hud-delta')!;
+const elErsPill = document.getElementById('hud-ers')!;
+const elBarErs = document.getElementById('bar-ers') as HTMLDivElement;
+const elStartLights = document.getElementById('start-lights')!;
+const startLightLeds = Array.from(elStartLights.querySelectorAll<HTMLElement>('.sl-led'));
+const elMinimap = document.getElementById('hud-minimap') as HTMLCanvasElement;
+const minimap = new TrackMinimap(elMinimap);
+minimap.setCircuit(circuit);
 const elSpeed = document.getElementById('hud-speed')!;
 const elGear = document.getElementById('hud-gear')!;
 const elBarRpm = document.getElementById('bar-rpm') as HTMLDivElement;
@@ -214,6 +169,7 @@ let touchGasSmoothed = 0;
 function syncTouchPedalVisibility(): void {
   const showSliders = running && pedalMode === 'sliders';
   touchPedalsEl.classList.toggle('hidden', !showSliders);
+  hudRoot.classList.toggle('thumb-mode', showSliders);
   btnPedalGas.classList.remove('hidden');
 }
 
@@ -400,6 +356,9 @@ function switchTrack(trackId: TrackId): void {
   builtTrack.racingLineMesh.visible = setRacingLine.checked;
   scene.add(builtTrack.group);
   physics.setCircuit(circuit);
+  aiCars.setCircuit(circuit);
+  minimap.setCircuit(circuit);
+  ghost.loadForTrack(trackId);
   vfx.clearSkids();
 
   lapNumber = 1;
@@ -520,6 +479,22 @@ elStatusPill.addEventListener('pointerdown', (e) => {
   physics.toggleDrs();
 });
 
+function toggleErs(): void {
+  if (!running) return;
+  physics.toggleErsOvertake();
+  if (!physics.telemetry.ers.overtakeActive && physics.telemetry.ers.battery <= 0.02) showToast('ERS BATTERY DEPLETED');
+}
+
+elErsPill.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  toggleErs();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyX' && !e.repeat) toggleErs();
+});
+
 gyro.onShiftUp = triggerShiftUp;
 gyro.onShiftDown = triggerShiftDown;
 gyro.onDrsToggle = () => physics.toggleDrs();
@@ -542,6 +517,9 @@ const setHorizonLock = document.getElementById('set-horizon-lock') as HTMLInputE
 const setInvertPedals = document.getElementById('set-invert-pedals') as HTMLInputElement;
 const setHalo = document.getElementById('set-halo') as HTMLInputElement;
 const setAudio = document.getElementById('set-audio') as HTMLInputElement;
+const setGhost = document.getElementById('set-ghost') as HTMLInputElement;
+const setMinimap = document.getElementById('set-minimap') as HTMLInputElement;
+const setAi = document.getElementById('set-ai') as HTMLInputElement;
 
 function syncSegButtons(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-brake-assist]').forEach((b) => {
@@ -552,6 +530,12 @@ function syncSegButtons(): void {
   });
   document.querySelectorAll<HTMLButtonElement>('[data-damage-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.damageMode === physics.settings.damageMode);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-tire]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tire === physics.settings.tireCompound);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-tod]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tod === atmosphere.currentMode);
   });
 }
 
@@ -568,6 +552,9 @@ function syncSettingsFromDrawer(): void {
   builtTrack.racingLineMesh.visible = setRacingLine.checked;
   cockpit.setHaloVisible(setHalo.checked);
   audio.setEnabled(setAudio.checked);
+  ghost.enabled = setGhost.checked;
+  aiCars.enabled = setAi.checked;
+  elMinimap.classList.toggle('hidden', !setMinimap.checked);
 
   valLock.textContent = `${rngLock.value}° → 180°`;
   valPitch.textContent = `${rngPitch.value}°`;
@@ -651,9 +638,95 @@ document.querySelectorAll<HTMLButtonElement>('[data-damage-mode]').forEach((btn)
   });
 });
 
-[rngLock, rngPitch, setSteerAssist, setRacingLine, setAbs, setAutoShift, setHorizonLock, setInvertPedals, setHalo, setAudio].forEach(
+document.querySelectorAll<HTMLButtonElement>('[data-tire]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const c = btn.dataset.tire as TireCompound;
+    if (c === 'soft' || c === 'medium' || c === 'hard') {
+      physics.setTireCompound(c);
+      syncSegButtons();
+      if (running) showToast(`FRESH ${c.toUpperCase()} PIRELLIS FITTED`);
+    }
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-tod]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const m = btn.dataset.tod as TimeOfDay;
+    if (m === 'day' || m === 'sunset' || m === 'night') {
+      atmosphere.setTimeOfDay(m);
+      syncSegButtons();
+    }
+  });
+});
+
+[
+  rngLock,
+  rngPitch,
+  setSteerAssist,
+  setRacingLine,
+  setAbs,
+  setAutoShift,
+  setHorizonLock,
+  setInvertPedals,
+  setHalo,
+  setAudio,
+  setGhost,
+  setMinimap,
+  setAi,
+].forEach(
   (el) => el.addEventListener('input', syncSettingsFromDrawer)
 );
+
+// --- F1 5-Red-Lights Start (one LED every 0.5s → LIGHTS OUT at 2.6s; tap pod to skip) ---
+const START_LIGHT_STEP = 0.5;
+const START_LIGHTS_OUT_AT = 2.6;
+let startLightsActive = false;
+let startLightsT = 0;
+let startLightsLit = 0;
+let startLightsHideTimeout: number | undefined;
+
+function setStartLightsLit(n: number): void {
+  startLightsLit = n;
+  startLightLeds.forEach((led, i) => led.classList.toggle('on', i < n));
+}
+
+function beginStartLights(): void {
+  startLightsActive = true;
+  startLightsT = 0;
+  setStartLightsLit(1);
+  audio.playStartBeep(false);
+  if (startLightsHideTimeout) window.clearTimeout(startLightsHideTimeout);
+  elStartLights.classList.remove('hidden', 'go');
+}
+
+function lightsOut(): void {
+  if (!startLightsActive) return;
+  startLightsActive = false;
+  setStartLightsLit(0);
+  audio.playStartBeep(true);
+  elStartLights.classList.add('go');
+  startLightsHideTimeout = window.setTimeout(() => elStartLights.classList.add('hidden'), 650);
+}
+
+function updateStartLights(dt: number): void {
+  if (!startLightsActive) return;
+  startLightsT += dt;
+  if (startLightsT >= START_LIGHTS_OUT_AT) {
+    lightsOut();
+    return;
+  }
+  const lit = Math.min(5, 1 + Math.floor(startLightsT / START_LIGHT_STEP));
+  if (lit > startLightsLit) {
+    setStartLightsLit(lit);
+    audio.playStartBeep(false);
+  }
+}
+
+elStartLights.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  lightsOut();
+});
 
 function enterDrivingMode(): void {
   syncSettingsFromDrawer();
@@ -663,6 +736,7 @@ function enterDrivingMode(): void {
   running = true;
   launchRampTimer = 0.85;
   syncTouchPedalVisibility();
+  beginStartLights();
 }
 
 // CRITICAL FOR iOS SAFARI AUDIO: Unlock AudioContext SYNCHRONOUSLY BEFORE any `await`!
@@ -794,6 +868,18 @@ function updateDamageHud(d: CarDamageState): void {
   });
 }
 
+// --- Live PB Delta Badge (green = ahead, red = behind) ---
+let lastDeltaText = '';
+function updateDeltaBadge(deltaSec: number | null): void {
+  const text = deltaSec === null ? '' : `${deltaSec <= 0 ? '-' : '+'}${Math.abs(deltaSec).toFixed(2)}s`;
+  if (text === lastDeltaText) return;
+  lastDeltaText = text;
+  elDelta.textContent = text;
+  elDelta.classList.toggle('hidden', deltaSec === null);
+  elDelta.classList.toggle('ahead', deltaSec !== null && deltaSec <= 0);
+  elDelta.classList.toggle('behind', deltaSec !== null && deltaSec > 0);
+}
+
 // --- Main Loop (240 Hz Fixed Physics + Horizon-Locked Rendering) ---
 let lastFrameTime = performance.now();
 let physicsAccum = 0;
@@ -842,22 +928,36 @@ function animate(now: number): void {
     }
   }
 
-  if (running && settingsDrawer.classList.contains('drawer-hidden')) {
+  const simActive = running && settingsDrawer.classList.contains('drawer-hidden');
+  if (simActive) {
+    updateStartLights(frameDt);
+    // Hold smoothly on the grid (full brake, no throttle) while the red lights are on
+    const holdOnGrid = startLightsActive;
     physicsAccum += frameDt;
     let substeps = 0;
     while (physicsAccum >= PHYSICS_DT && substeps < 12) {
-      physics.step(PHYSICS_DT, ctrl.steer, effectiveThrottleIn, effectiveBrakeIn);
+      physics.step(
+        PHYSICS_DT,
+        ctrl.steer,
+        holdOnGrid ? 0 : effectiveThrottleIn,
+        holdOnGrid ? 1 : effectiveBrakeIn
+      );
       physicsAccum -= PHYSICS_DT;
       substeps++;
     }
+  }
 
+  if (simActive && !startLightsActive) {
     lapTimeSec += frameDt;
     const prog = physics.telemetry.trackSample.progress;
+    ghost.recordSample(lapTimeSec, physics.telemetry);
     if (prog > 0.42 && prog < 0.65) {
       passedHalfway = true;
     }
     if (passedHalfway && prevProgress > 0.85 && prog < 0.15) {
-      if (bestLapSec === null || lapTimeSec < bestLapSec) {
+      const isNewBest = bestLapSec === null || lapTimeSec < bestLapSec;
+      ghost.onLapCompleted(lapTimeSec, isNewBest, activeTrackId);
+      if (isNewBest) {
         bestLapSec = lapTimeSec;
         elBest.textContent = formatLapTime(bestLapSec);
         elBestWrap.classList.remove('hidden');
@@ -873,7 +973,9 @@ function animate(now: number): void {
   }
 
   const t = physics.telemetry;
-  cockpit.update(t, ctrl.visualWheelAngleDeg, frameDt, now);
+  const ghostOut = ghost.update(lapTimeSec, t.trackSample.progress);
+  const aiDots: AIDot[] = aiCars.update(simActive ? frameDt : 0, t.x, t.z, t.speedMs);
+  cockpit.update(t, ctrl.visualWheelAngleDeg, frameDt, now, ghostOut.deltaSec);
   processImpact(t.damage, t.yaw, t.speedMs);
   vfx.update(t, frameDt);
   builtTrack.updateDynamicRacingLine(t.trackSample.index, t.speedMs);
@@ -920,10 +1022,7 @@ function animate(now: number): void {
   camera.rotation.z = ctrl.horizonRollRad + shakeRoll;
 
   // Keep sky dome & real-time sun shadow frustum centered on the car!
-  skyDome.position.set(t.x, t.y, t.z);
-  sunLight.position.set(t.x + 18, t.y + 28, t.z + 12);
-  sunLight.target.position.set(t.x, t.y, t.z);
-  sunLight.target.updateMatrixWorld();
+  atmosphere.followCar(t.x, t.y, t.z);
 
   if (running) {
     audio.update(t);
@@ -931,6 +1030,8 @@ function animate(now: number): void {
     elCorner.textContent = t.trackSample.cornerName;
     elLap.textContent = String(lapNumber);
     elLapTime.textContent = formatLapTime(lapTimeSec);
+    updateDeltaBadge(startLightsActive ? null : ghostOut.deltaSec);
+    if (setMinimap.checked) minimap.update(t.x, t.z, t.yaw, ghostOut.ghostPos, aiDots);
     elSpeed.textContent = String(Math.round(t.speedKmh));
     elGear.textContent = t.gear === 0 ? 'N' : t.gear === -1 ? 'R' : String(t.gear);
     updateDamageHud(t.damage);
@@ -939,6 +1040,9 @@ function animate(now: number): void {
     elBarRpm.style.width = `${rpmPct.toFixed(1)}%`;
     elBarBrake.style.width = `${Math.round(t.brakeApplied * 100)}%`;
     elBarThrottle.style.width = `${Math.round(t.throttleApplied * 100)}%`;
+    elBarErs.style.width = `${(t.ers.battery * 100).toFixed(1)}%`;
+    elErsPill.classList.toggle('boost', t.ers.overtakeActive);
+    elErsPill.classList.toggle('harvest', t.ers.harvesting && !t.ers.overtakeActive);
 
     if (t.frontLockup > 0.28) {
       elStatusPill.textContent = 'LOCKUP';
