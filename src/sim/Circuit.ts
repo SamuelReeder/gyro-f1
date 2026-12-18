@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type TrackId = 'monza' | 'redbullring';
+export type TrackId = 'monza' | 'redbullring' | 'spa';
 export type SurfaceType = 'asphalt' | 'kerb' | 'offtrack';
 export type RunoffType = 'grass' | 'asphalt' | 'gravel';
 
@@ -86,6 +86,7 @@ export interface BrakingBoard {
  * Faithfully proportioned real-world Formula 1 Grand Prix circuits:
  * 1. Autodromo Nazionale Monza (Italian GP, ~5.75 km)
  * 2. Red Bull Ring, Spielberg (Austrian GP, ~4.32 km, 65m elevation change)
+ * 3. Circuit de Spa-Francorchamps (Belgian GP, ~7.0 km, ~100m Ardennes elevation change)
  */
 export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
   monza: {
@@ -244,6 +245,124 @@ export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
       { startProgress: 0.48, endProgress: 0.57 },
     ],
   },
+
+  spa: {
+    id: 'spa',
+    name: 'SPA-FRANCORCHAMPS',
+    country: 'BELGIUM',
+    halfWidth: 7.4,
+    runoffHalfWidth: 20.0,
+    alpineMountains: true,
+    controlPoints: [
+      // Start/Finish Main Straight (gently downhill heading North -Z toward La Source)
+      [0, 27, 600],
+      [0, 25.5, 260],
+      [0, 23, -90],
+      [0, 21, -330],
+
+      // T1 La Source (tight ~150° downhill right hairpin)
+      [8, 20, -398],
+      [36, 19.5, -440],
+      [78, 19, -446],
+      [110, 18.5, -418],
+      [130, 17.5, -365],
+
+      // Downhill plunge past the old pits to the Eau Rouge valley floor (~20m drop)
+      [170, 12, -230],
+      [215, 5.5, -90],
+      [245, 1.5, 0],
+      [268, 0, 70],
+
+      // T2-T4 Eau Rouge (left) / Raidillon (right-left) — flat-out, steep +40m climb
+      [334, 6, 168],
+      [388, 20, 266],
+      [508, 35, 362],
+      [605, 40, 386],
+
+      // Kemmel Straight (long uphill cresting DRS blast ~850m)
+      [810, 48, 434],
+      [1062, 58, 496],
+      [1297, 68, 553],
+      [1440, 73, 588],
+
+      // T5-T7 Les Combes (R-L) & Malmedy (R) heavy-braking chicane at the summit
+      [1500, 75, 604],
+      [1536, 75, 626],
+      [1550, 75, 664],
+      [1568, 74.5, 700],
+      [1600, 74, 728],
+      [1622, 73, 762],
+      [1630, 71.5, 815],
+
+      // Downhill to T8 Bruxelles (Rivage) right hairpin
+      [1640, 65, 920],
+      [1644, 58, 1030],
+      [1636, 54, 1098],
+      [1610, 52.5, 1140],
+      [1570, 51.5, 1150],
+      [1530, 50.5, 1130],
+
+      // T9 No Name (left)
+      [1478, 48.5, 1112],
+      [1425, 46, 1130],
+
+      // T10-T11 Pouhon (ultra-fast downhill double-apex left)
+      [1360, 41, 1190],
+      [1310, 35, 1285],
+      [1290, 28, 1395],
+      [1292, 21, 1505],
+
+      // T12-T14 Fagnes (R-L) & Stavelot (R) down at the valley floor
+      [1290, 13, 1600],
+      [1262, 4, 1670],
+      [1250, -5, 1745],
+      [1250, -14, 1830],
+      [1228, -22, 1905],
+      [1180, -25, 1945],
+      [1110, -25, 1955],
+
+      // Courbe Paul Frère & the long flat-out climb back north
+      [1000, -22, 1920],
+      [860, -15, 1820],
+      [740, -8, 1680],
+      [650, -1, 1520],
+      [600, 6, 1360],
+
+      // T17 Blanchimont (flat-out high-G left sweeper)
+      [560, 12, 1210],
+      [490, 18, 1080],
+      [390, 22, 975],
+      [280, 25, 895],
+
+      // T18-T19 Bus Stop Chicane (heavy braking right-left onto the straight)
+      [170, 26.5, 830],
+      [118, 27, 800],
+      [92, 27, 762],
+      [78, 27, 722],
+      [48, 27, 692],
+      [14, 27, 660],
+    ],
+    corners: [
+      { name: 'MAIN STRAIGHT', startProgress: 0.0, endProgress: 0.14 },
+      { name: 'T1 LA SOURCE', startProgress: 0.14, endProgress: 0.185 },
+      { name: 'EAU ROUGE DESCENT', startProgress: 0.185, endProgress: 0.245 },
+      { name: 'T2-4 EAU ROUGE / RAIDILLON', startProgress: 0.245, endProgress: 0.32 },
+      { name: 'KEMMEL STRAIGHT', startProgress: 0.32, endProgress: 0.452 },
+      { name: 'T5-7 LES COMBES / MALMEDY', startProgress: 0.452, endProgress: 0.5 },
+      { name: 'T8 BRUXELLES', startProgress: 0.5, endProgress: 0.565 },
+      { name: 'T9 NO NAME', startProgress: 0.565, endProgress: 0.588 },
+      { name: 'T10-11 POUHON', startProgress: 0.588, endProgress: 0.65 },
+      { name: 'T12-14 FAGNES / STAVELOT', startProgress: 0.65, endProgress: 0.735 },
+      { name: 'PAUL FRÈRE', startProgress: 0.735, endProgress: 0.855 },
+      { name: 'T17 BLANCHIMONT', startProgress: 0.855, endProgress: 0.945 },
+      { name: 'T18-19 BUS STOP', startProgress: 0.945, endProgress: 0.995 },
+      { name: 'MAIN STRAIGHT', startProgress: 0.995, endProgress: 1.0 },
+    ],
+    drsZones: [
+      { startProgress: 0.01, endProgress: 0.13 },
+      { startProgress: 0.33, endProgress: 0.445 },
+    ],
+  },
 };
 
 export class Circuit {
@@ -362,11 +481,12 @@ export class Circuit {
 
   /**
    * Configures authentic per-section barrier distances, open paved escape zones,
-   * and outer gravel traps for Monza and Red Bull Ring, with curvature-safe inner clamping.
+   * and outer gravel traps for Monza, Red Bull Ring and Spa, with curvature-safe inner clamping.
    */
   private configureRunoffsAndBarriers(): void {
     const n = this.nodes.length;
     const isMonza = this.def.id === 'monza';
+    const isSpa = this.def.id === 'spa';
 
     for (let i = 0; i < n; i++) {
       const nd = this.nodes[i];
@@ -417,6 +537,45 @@ export class Circuit {
           rightDist = 20.0;
           leftType = 'asphalt';
           rightType = 'grass';
+        }
+      } else if (isSpa) {
+        // Circuit de Spa-Francorchamps (Belgium)
+        const set = (l: number, r: number, lt: RunoffType, rt: RunoffType): void => {
+          leftDist = l;
+          rightDist = r;
+          leftType = lt;
+          rightType = rt;
+        };
+        if (p < 0.13 || p > 0.995) {
+          // Main Straight: pit wall on left (15m), grandstands on right (22m)
+          set(15.0, 22.0, 'asphalt', 'grass');
+        } else if (p <= 0.19) {
+          // T1 La Source (right hairpin): wide red/yellow paved outer runoff on left
+          set(48.0, 22.0, 'asphalt', 'asphalt');
+        } else if (p >= 0.245 && p <= 0.325) {
+          // T2-4 Eau Rouge / Raidillon (L-R-L, net left): wide painted asphalt runoff, widest on outside right
+          set(30.0, 42.0, 'asphalt', 'asphalt');
+        } else if (p >= 0.445 && p <= 0.5) {
+          // T5-7 Les Combes / Malmedy chicane: gravel traps both sides
+          set(34.0, 30.0, 'gravel', 'gravel');
+        } else if (p > 0.5 && p <= 0.565) {
+          // T8 Bruxelles (right hairpin): paved outer runoff on left
+          set(40.0, 22.0, 'asphalt', 'grass');
+        } else if (p > 0.565 && p <= 0.59) {
+          // T9 No Name (left)
+          set(22.0, 28.0, 'grass', 'grass');
+        } else if (p > 0.59 && p <= 0.65) {
+          // T10-11 Pouhon (fast double-apex left): wide paved outer runoff on right
+          set(22.0, 46.0, 'grass', 'asphalt');
+        } else if (p > 0.65 && p <= 0.735) {
+          // T12-14 Fagnes / Stavelot (R-L-R): outer gravel traps
+          set(36.0, 26.0, 'gravel', 'gravel');
+        } else if (p >= 0.855 && p <= 0.945) {
+          // T17 Blanchimont (flat-out left): outer gravel on right
+          set(22.0, 34.0, 'grass', 'gravel');
+        } else if (p > 0.945 && p <= 0.995) {
+          // T18-19 Bus Stop chicane: wide red/yellow paved runoff both sides
+          set(40.0, 40.0, 'asphalt', 'asphalt');
         }
       } else {
         // Red Bull Ring (Spielberg, Austria)
