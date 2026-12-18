@@ -8,8 +8,18 @@ import {
   applyImpactToDamage,
   WHEEL_DETACH_THRESHOLD,
 } from './DamageModel';
+import {
+  TireCompound,
+  TireThermalState,
+  ERSState,
+  createFreshTireState,
+  createFreshErsState,
+  stepTireThermal,
+  stepErs,
+} from './TireERSModel';
 
 export type { DamageMode, CarDamageState, ImpactEvent };
+export type { TireCompound, TireThermalState, ERSState };
 
 export type TcLevel = 'off' | 'med' | 'full';
 export type BrakingAssistLevel = 'off' | 'low' | 'high';
@@ -22,6 +32,7 @@ export interface PhysicsSettings {
   steeringAssist: boolean;
   brakeBiasFront: number; // 0.50 .. 0.64 (default 0.59)
   damageMode: DamageMode; // 'off' | 'reduced' | 'sim' (default 'sim')
+  tireCompound: TireCompound; // 'soft' | 'medium' | 'hard' (default 'soft')
 }
 
 export interface WheelTelemetry {
@@ -68,6 +79,8 @@ export interface CarTelemetry {
   wheels: [WheelTelemetry, WheelTelemetry, WheelTelemetry, WheelTelemetry]; // FL, FR, RL, RR
   trackSample: TrackSample;
   damage: CarDamageState;
+  tires: TireThermalState;
+  ers: ERSState;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -92,6 +105,7 @@ export class F1Physics {
     steeringAssist: true,
     brakeBiasFront: 0.59,
     damageMode: 'sim',
+    tireCompound: 'soft',
   };
 
   // F1 Car physical parameters (modern 2025/2026 spec)
@@ -232,6 +246,8 @@ export class F1Physics {
       wheels: [mkWheel(), mkWheel(), mkWheel(), mkWheel()],
       trackSample: this.circuit.samplePoint(0, 0),
       damage: createHealthyDamageState(),
+      tires: createFreshTireState(this.settings.tireCompound),
+      ers: createFreshErsState(),
     };
   }
 
@@ -259,6 +275,8 @@ export class F1Physics {
     this.brakePressureSmoothed = 0;
     this.lastTrackIdx = -1;
     this.telemetry.damage = createHealthyDamageState();
+    this.telemetry.tires = createFreshTireState(this.settings.tireCompound);
+    this.telemetry.ers = createFreshErsState();
     const sample = this.circuit.samplePoint(this.x, this.z);
     this.lastTrackIdx = sample.index;
     this.telemetry.trackSample = sample;
@@ -317,6 +335,18 @@ export class F1Physics {
     if (this.telemetry.drsAvailable) {
       this.drsActive = !this.drsActive;
     }
+  }
+
+  /** Fit a fresh, blanket-warmed set of the given compound. */
+  public setTireCompound(compound: TireCompound): void {
+    this.settings.tireCompound = compound;
+    this.telemetry.tires = createFreshTireState(compound);
+  }
+
+  /** Toggle 2026 MGU-K Manual Override (overtake) mode. */
+  public toggleErsOvertake(): void {
+    const ers = this.telemetry.ers;
+    ers.overtakeActive = !ers.overtakeActive && ers.battery > 0.02;
   }
 
   /** Engine torque curve (N·m) for 1.6L V6 Turbo-Hybrid + MGU-K (~1000 hp peak) */
@@ -533,8 +563,18 @@ export class F1Physics {
       effectiveThrottle *= 0.15;
     }
 
+    // 2026 ERS MGU-K: Manual Override deploy / harvest, then add boost torque (P / omega) at the crank,
+    // scaled by any TC / shift-cut / rev-limiter throttle reduction
+    const ers = this.telemetry.ers;
+    stepErs(ers, dt, assistedThrottle, assistedBrake, Math.hypot(this.vf, this.vr));
+    const engineOmega = (Math.max(this.rpm, this.idleRpm) * 2 * Math.PI) / 60;
+    const ersTorque =
+      ers.powerBoostKw > 0 && this.gear >= 1
+        ? ((ers.powerBoostKw * 1000) / engineOmega) * clamp(effectiveThrottle / Math.max(assistedThrottle, 1e-3), 0, 1)
+        : 0;
+
     // Engine drive torque delivered to rear axle
-    const engineTorque = this.getEngineTorqueNm(this.rpm) * effectiveThrottle;
+    const engineTorque = this.getEngineTorqueNm(this.rpm) * effectiveThrottle + ersTorque;
     const engineBrakeTorque = (1 - effectiveThrottle) * (35 + (this.rpm / this.maxRpm) * 95);
     const driveTorqueTotal =
       this.gear !== 0 && !damage.terminalCrash
@@ -623,7 +663,7 @@ export class F1Physics {
       const wheelDetached = suspDamage[i] >= WHEEL_DETACH_THRESHOLD;
       const damageGripMul = wheelDetached ? 0.3 : 1 - 0.22 * suspDamage[i];
       const damageRollMul = wheelDetached ? 14 : 1 + 3 * suspDamage[i];
-      const baseMu = 1.88 * wSample.frictionMul * damageGripMul;
+      const baseMu = 1.88 * wSample.frictionMul * damageGripMul * this.telemetry.tires.gripMul[i];
       const loadSens = Math.pow(clamp(loadN / 3500, 0.35, 3.5), -0.11);
       const mu = baseMu * loadSens;
 
@@ -710,6 +750,9 @@ export class F1Physics {
       wt.onKerb = wSample.onKerb;
       wt.spinAngle = this.wheelSpinAngle[i];
     }
+
+    // Tire thermal/wear update from this step's slip energy (grip applies next step)
+    stepTireThermal(this.telemetry.tires, dt, this.telemetry.wheels, Math.hypot(this.vf, this.vr));
 
     // Track grade component along car forward direction (gravity slows uphill, aids downhill!)
     const gradeSin = clamp(fwdWorldX * sample.tangent.x + fwdWorldZ * sample.tangent.z, -1, 1) * sample.tangent.y;
