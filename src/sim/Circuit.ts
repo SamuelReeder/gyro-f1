@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type TrackId = 'monza' | 'redbullring' | 'spa' | 'monaco' | 'silverstone';
+export type TrackId = 'monza' | 'redbullring' | 'spa' | 'monaco' | 'silverstone' | 'suzuka';
 export type SurfaceType = 'asphalt' | 'kerb' | 'offtrack';
 export type RunoffType = 'grass' | 'asphalt' | 'gravel';
 
@@ -25,6 +25,8 @@ export interface TrackDefinition {
   corners: CornerDef[];
   drsZones: DrsZoneDef[];
   alpineMountains: boolean;
+  /** The lap crosses over itself on a bridge: enables elevation-aware projection in samplePoint() */
+  figureEight?: boolean;
 }
 
 export interface TrackSample {
@@ -69,6 +71,8 @@ export interface TrackNode {
   isMonzaEscapeZone: boolean;
   /** True along the covered Monaco Tunnel section (false on every other circuit) */
   isTunnel: boolean;
+  /** True where the road is carried on the crossover bridge deck (figure-8 circuits only) */
+  isBridge: boolean;
   leftRunoffWidth: number;
   rightRunoffWidth: number;
   /** Ideal F1 speed (m/s) through this point for dynamic racing line & braking assist */
@@ -78,6 +82,9 @@ export interface TrackNode {
   /** Ideal lateral racing-line offset (- = left, + = right) */
   racingLineOffset: number;
 }
+
+/** Corner runoff zone: [from, to, side, barrier distance, surface, gravelFrom] */
+type RunoffZone = [number, number, 1 | -1, number, RunoffType, number];
 
 export interface BrakingBoard {
   pos: THREE.Vector3;
@@ -94,6 +101,7 @@ export interface BrakingBoard {
  * 3. Circuit de Spa-Francorchamps (Belgian GP, ~7.0 km, ~100m Ardennes elevation change)
  * 4. Circuit de Monaco, Monte Carlo (Monaco GP, ~3.34 km, 40m harbour-to-Casino elevation change)
  * 5. Silverstone Circuit (British GP, ~5.89 km, ~12m of gentle rolling airfield elevation)
+ * 6. Suzuka Circuit (Japanese GP, ~5.81 km, the only figure-8 in F1: the back straight bridges the run out of Degner)
  */
 export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
   monza: {
@@ -880,6 +888,320 @@ export const TRACK_DEFINITIONS: Record<TrackId, TrackDefinition> = {
       { startProgress: 0.738, endProgress: 0.838 }, // Hangar Straight
     ],
   },
+
+  suzuka: {
+    id: 'suzuka',
+    name: 'Suzuka Circuit',
+    country: 'Japan',
+    halfWidth: 7.4,
+    runoffHalfWidth: 20.0,
+    alpineMountains: false,
+    figureEight: true,
+    controlPoints: [
+      // Main Straight (Start/Finish + DRS zone 1, heading -Z, gently downhill)
+      [0, 8, 0],
+      [-0.2, 7.78, -46],
+      [-0.4, 7.58, -92],
+      [-0.7, 7.36, -138],
+      [-0.9, 7.11, -184],
+      [-0.9, 6.83, -230.1],
+      [-1, 6.45, -276.1],
+      [-1, 5.88, -322.1],
+      [-0.8, 5.19, -368.2],
+      [0.7, 4.47, -414.1],
+      [2.3, 4.27, -427.8],
+
+      // T1-T2 First Curve (fast double-apex right at the foot of the hill)
+      [5.3, 4.07, -441.3],
+      [9.9, 3.88, -454.2],
+      [15.9, 3.71, -466.7],
+      [23.7, 3.56, -478],
+      [33.5, 3.4, -487.9],
+      [44.4, 3.23, -496.5],
+      [64.4, 2.95, -509.8],
+      [76.5, 2.79, -516.7],
+      [89.2, 2.64, -522.1],
+      [102.6, 2.51, -524.9],
+      [116.2, 2.39, -524.3],
+      [129.2, 2.3, -520.4],
+      [140.9, 2.24, -513.4],
+      [150.7, 2.2, -503.9],
+      [158, 2.2, -492.4],
+      [162.3, 2.22, -479.4],
+      [163.6, 2.26, -465.8],
+      [162.8, 2.3, -451.9],
+      [160, 2.42, -428.1],
+      [154, 2.7, -382.4],
+
+      // T3-T6 The Esses (left-right-left-right, climbing)
+      [148.3, 3.05, -336.8],
+      [145.4, 3.4, -304.9],
+      [145.4, 3.59, -291],
+      [147.4, 3.8, -277.4],
+      [152.2, 4.03, -264.7],
+      [159.8, 4.27, -253.2],
+      [169, 4.52, -242.8],
+      [186.9, 4.97, -226.9],
+      [197.3, 5.23, -217.6],
+      [206.6, 5.5, -207.3],
+      [213.7, 5.75, -195.5],
+      [218.2, 6, -182.6],
+      [219.9, 6.24, -169],
+      [218.5, 6.47, -155.4],
+      [214.5, 6.71, -142.1],
+      [204.9, 7.11, -120.2],
+      [185.8, 7.91, -78.4],
+      [181.5, 8.15, -65.1],
+      [179, 8.4, -51.5],
+      [178.9, 8.64, -37.7],
+      [181.2, 8.88, -24.1],
+      [185.7, 9.13, -11],
+      [192.2, 9.37, 1.2],
+      [200.5, 9.61, 12.3],
+      [210.2, 9.86, 22.3],
+      [228.4, 10.27, 37.9],
+      [245.8, 10.68, 54.3],
+      [254.4, 10.92, 65.2],
+      [261.3, 11.18, 77.2],
+      [266.1, 11.43, 90.2],
+      [268.4, 11.7, 103.7],
+      [268.3, 11.96, 117.5],
+      [265.7, 12.23, 131.1],
+      [261.2, 12.49, 144.2],
+      [254.7, 12.75, 156.5],
+      [246.3, 13.01, 167.4],
+
+      // T7 Dunlop Curve (long sweeping uphill left)
+      [236.2, 13.26, 176.8],
+      [224.8, 13.51, 184.9],
+      [204.2, 13.91, 197.1],
+      [176.6, 14.39, 213.3],
+      [165.1, 14.59, 221.2],
+      [154.9, 14.76, 230.4],
+      [146.5, 14.92, 241.4],
+      [140.4, 15.06, 253.8],
+      [136.5, 15.21, 267],
+      [135.1, 15.35, 280.6],
+      [136.8, 15.49, 294.2],
+      [140.6, 15.63, 307.6],
+      [149.4, 15.87, 329.9],
+      [162.6, 16.16, 359],
+      [174.4, 16.37, 379.9],
+      [188.4, 16.55, 399.3],
+      [204.8, 16.71, 416.7],
+      [223.1, 16.84, 432.3],
+      [234.4, 16.9, 440.5],
+      [246.4, 16.95, 447.4],
+      [259.2, 16.98, 452.9],
+      [282, 17, 460.2],
+      [305.3, 16.97, 466],
+      [329, 16.87, 469.2],
+      [353, 16.72, 469.6],
+      [376.8, 16.53, 467.6],
+
+      // Crest and drop to T8 Degner 1 (right)
+      [408.5, 16.23, 462.7],
+      [453.7, 15.57, 454.3],
+      [498.9, 14.13, 445.5],
+      [522.4, 13.21, 440.8],
+      [530.1, 12.89, 439.7],
+      [537.7, 12.58, 439.5],
+      [545.1, 12.26, 440.5],
+      [552.3, 11.93, 442.9],
+      [564.4, 11.3, 449.4],
+      [584.6, 10.12, 462.3],
+
+      // T9 Degner 2 (tight right)
+      [622.7, 7.65, 488.1],
+      [659.7, 5.11, 515.2],
+      [665.1, 4.69, 520.7],
+      [669.2, 4.27, 526.8],
+      [671.5, 3.82, 533.4],
+      [671.6, 3.33, 540.5],
+      [670, 2.84, 547.7],
+      [664.7, 2, 560.4],
+
+      // Underpass: the low point of the lap, beneath the back straight
+      [654.4, 0.87, 582],
+      [634.4, 0, 623.4],
+      [612.5, 0.21, 663.9],
+
+      // T10 kink and T11 Hairpin (tight left)
+      [589.7, 0.75, 703.9],
+      [566.6, 1.54, 743.7],
+      [543.7, 2.32, 783.6],
+      [530.9, 2.67, 803.8],
+      [521.9, 2.87, 814.4],
+      [511.7, 3.07, 823.9],
+      [500.5, 3.27, 832.1],
+      [479.6, 3.61, 843.8],
+      [451, 4.04, 858.2],
+      [429.6, 4.35, 869.1],
+      [422.8, 4.44, 873.2],
+      [417.7, 4.54, 878.9],
+      [415.5, 4.63, 886.2],
+      [416.2, 4.72, 894],
+      [419.5, 4.81, 901.1],
+      [424.7, 4.89, 906.8],
+      [431.8, 4.98, 909.9],
+      [439.6, 5.06, 910.1],
+      [447.3, 5.15, 908.3],
+      [460.5, 5.3, 903.8],
+
+      // T12 200R (long sweeping right)
+      [503.7, 5.78, 887.9],
+      [547.2, 6.23, 873],
+      [577.9, 6.51, 863.9],
+      [601.4, 6.69, 859.4],
+      [625.3, 6.84, 858.1],
+      [649.2, 6.97, 859.3],
+      [662.9, 7.03, 861.7],
+      [676.3, 7.08, 865.6],
+      [698.1, 7.18, 875.3],
+      [718.8, 7.27, 887.5],
+      [745, 7.39, 905.9],
+      [763.4, 7.47, 921.2],
+      [780.2, 7.55, 938.3],
+      [795.2, 7.62, 957],
+      [813.8, 7.69, 983],
+      [830.9, 7.75, 1010.1],
+      [846.2, 7.79, 1038.2],
+      [856.1, 7.8, 1060],
+      [864, 7.8, 1082.6],
+      [869.9, 7.78, 1105.9],
+      [873.9, 7.74, 1129.5],
+      [876, 7.69, 1153.4],
+      [876, 7.63, 1177.4],
+      [873.7, 7.56, 1201.2],
+
+      // T13-T14 Spoon Curve (double-apex left, dropping away)
+      [869.1, 7.47, 1224.8],
+      [862.3, 7.38, 1247.7],
+      [851.6, 7.26, 1277.9],
+      [836.9, 6.98, 1321.5],
+      [828.9, 6.63, 1352.5],
+      [826.5, 6.45, 1366.2],
+      [826.2, 6.26, 1379.9],
+      [828.9, 6.07, 1393.3],
+      [834.6, 5.89, 1405.7],
+      [842.7, 5.7, 1416.9],
+      [852.5, 5.53, 1426.8],
+      [863.4, 5.37, 1435.4],
+      [883.6, 5.09, 1448.3],
+      [905.2, 4.79, 1458.7],
+      [918.4, 4.62, 1463],
+      [932, 4.46, 1465.2],
+      [945.7, 4.3, 1464.7],
+      [958.8, 4.16, 1461.1],
+      [970.6, 4.03, 1454.3],
+      [980.5, 3.93, 1444.8],
+      [988.2, 3.85, 1433.5],
+      [993.8, 3.77, 1420.8],
+      [997.3, 3.69, 1407.5],
+      [998.3, 3.61, 1393.7],
+      [997.5, 3.54, 1379.9],
+      [994.2, 3.43, 1356.1],
+
+      // Back Straight (DRS zone 2, climbing to the crossover)
+      [988.5, 3.33, 1324.6],
+      [980.4, 3.31, 1279.3],
+      [973.1, 3.38, 1248.1],
+      [960.5, 3.58, 1203.9],
+      [946.3, 3.86, 1160.1],
+      [937.3, 4.02, 1137.9],
+      [923.7, 4.24, 1108.9],
+      [910.9, 4.46, 1079.6],
+      [900.7, 4.64, 1057.9],
+      [889.1, 4.83, 1036.9],
+      [865.3, 5.25, 997.5],
+      [841.5, 5.71, 958.1],
+      [819, 6.2, 917.9],
+      [796.2, 6.69, 878],
+      [772.5, 7.19, 838.5],
+      [748.1, 7.74, 799.5],
+      [723, 8.32, 760.9],
+      [698.1, 8.83, 722.2],
+      [674.1, 9.2, 683],
+
+      // Crossover Bridge (9.6 m above the underpass) into T15 130R (flat-out left)
+      [658.3, 9.39, 655.2],
+      [641.7, 9.56, 627.9],
+      [622.3, 9.71, 602.6],
+      [599.4, 9.85, 580.5],
+      [573.4, 10.01, 562.2],
+      [544.8, 10.2, 548.3],
+      [514.4, 10.41, 538.9],
+
+      // Run to the chicane
+      [483, 10.64, 533.7],
+      [451.2, 10.87, 530],
+      [427.3, 11.03, 528.1],
+      [403.4, 11.18, 528.7],
+      [371.5, 11.35, 531.1],
+      [325.5, 11.55, 534.2],
+      [279.6, 11.73, 536.9],
+
+      // T16-T17 Casio Triangle (tight right-left)
+      [247.6, 11.85, 537.6],
+      [223.7, 11.91, 536],
+      [215.7, 11.93, 535.2],
+      [207.8, 11.95, 534.1],
+      [200.6, 11.97, 531.8],
+      [195, 11.98, 527.1],
+      [191.9, 11.99, 520.3],
+      [190.3, 11.99, 512.5],
+      [189.1, 12, 504.6],
+      [187.8, 12, 496.8],
+      [185.4, 12, 489.3],
+      [181.3, 11.99, 482.9],
+      [175.1, 11.97, 478.5],
+      [167.8, 11.95, 476.3],
+
+      // T18 last curve (right, back onto the Main Straight)
+      [159.9, 11.93, 475.6],
+      [145.9, 11.88, 476],
+      [122, 11.77, 475],
+      [108.4, 11.69, 472.5],
+      [95.3, 11.61, 467.9],
+      [83.2, 11.52, 461.2],
+      [71.9, 11.43, 453],
+      [54.4, 11.27, 436.7],
+      [39.4, 11.11, 418.1],
+      [27.1, 10.95, 397.6],
+      [16.8, 10.79, 375.9],
+      [9, 10.6, 353.3],
+      [3.8, 10.41, 329.9],
+      [1, 10.2, 306.1],
+      [-0.5, 9.92, 274.2],
+      [-1, 9.54, 228.1],
+      [-0.8, 9.2, 182.1],
+      [-0.6, 8.87, 136.1],
+      [-0.3, 8.55, 90.1],
+      [-0.1, 8.25, 44],
+    ],
+    corners: [
+      { name: 'MAIN STRAIGHT', startProgress: 0.0, endProgress: 0.073 },
+      { name: 'T1-2 FIRST CURVE', startProgress: 0.073, endProgress: 0.135 },
+      { name: 'T3-6 ESSES', startProgress: 0.135, endProgress: 0.238 },
+      { name: 'T7 DUNLOP', startProgress: 0.238, endProgress: 0.325 },
+      { name: 'T8 DEGNER 1', startProgress: 0.325, endProgress: 0.367 },
+      { name: 'T9 DEGNER 2', startProgress: 0.367, endProgress: 0.391 },
+      { name: 'UNDERPASS', startProgress: 0.391, endProgress: 0.41 },
+      { name: 'T10-11 HAIRPIN', startProgress: 0.41, endProgress: 0.475 },
+      { name: 'T12 200R', startProgress: 0.475, endProgress: 0.585 },
+      { name: 'T13-14 SPOON', startProgress: 0.585, endProgress: 0.668 },
+      { name: 'BACK STRAIGHT', startProgress: 0.668, endProgress: 0.8 },
+      { name: 'CROSSOVER BRIDGE', startProgress: 0.8, endProgress: 0.813 },
+      { name: 'T15 130R', startProgress: 0.813, endProgress: 0.848 },
+      { name: 'T16-17 CASIO TRIANGLE', startProgress: 0.848, endProgress: 0.902 },
+      { name: 'T18 LAST CURVE', startProgress: 0.902, endProgress: 0.945 },
+      { name: 'MAIN STRAIGHT', startProgress: 0.945, endProgress: 1.0 },
+    ],
+    drsZones: [
+      { startProgress: 0.005, endProgress: 0.07 }, // Main Straight
+      { startProgress: 0.68, endProgress: 0.795 }, // Back Straight
+    ],
+  },
 };
 
 export class Circuit {
@@ -890,6 +1212,8 @@ export class Circuit {
   public readonly nodes: TrackNode[] = [];
   public readonly totalLength: number;
   public readonly brakingBoards: BrakingBoard[] = [];
+  /** Nodes where the lap passes under (`underIdx`) and over (`overIdx`) itself; null on every non-figure-8 circuit */
+  public readonly crossover: { underIdx: number; overIdx: number } | null;
   public readonly boundsMin = new THREE.Vector3(Infinity, Infinity, Infinity);
   public readonly boundsMax = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
 
@@ -906,8 +1230,8 @@ export class Circuit {
 
     const controlVecs = this.def.controlPoints.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     const curve = new THREE.CatmullRomCurve3(controlVecs, true, 'centripetal', 0.5);
-    // Silverstone packs dense corner points next to long straights: resolve arc length finely so nodes stay evenly spaced
-    if (trackId === 'silverstone') curve.arcLengthDivisions = 4000;
+    // Silverstone and Suzuka pack dense corner points next to long straights: resolve arc length finely so nodes stay evenly spaced
+    if (trackId === 'silverstone' || trackId === 'suzuka') curve.arcLengthDivisions = 4000;
 
     const pts = curve.getSpacedPoints(this.numSamples);
     pts.pop();
@@ -968,6 +1292,7 @@ export class Circuit {
         rightGravelFrom: Infinity,
         isMonzaEscapeZone: false,
         isTunnel: false,
+        isBridge: false,
         leftRunoffWidth: this.runoffHalfWidth,
         rightRunoffWidth: this.runoffHalfWidth,
         idealSpeedMs: 92,
@@ -981,10 +1306,55 @@ export class Circuit {
       this.nodes[i].progress = this.nodes[i].dist / this.totalLength;
     }
 
+    this.crossover = this.def.figureEight ? this.findCrossover() : null;
     this.configureRunoffsAndBarriers();
+    this.markBridgeNodes();
     this.dilateKerbs(2);
     this.computeIdealSpeedProfile();
     this.buildBrakingBoards();
+  }
+
+  /** Finds where the centreline crosses itself in plan view, split into its lower and upper passes */
+  private findCrossover(): { underIdx: number; overIdx: number } | null {
+    const n = this.nodes.length;
+    for (let i = 0; i < n; i++) {
+      const a = this.nodes[i].pos;
+      const b = this.nodes[(i + 1) % n].pos;
+      for (let j = i + 2; j < n; j++) {
+        if ((j + 1) % n === i) continue;
+        const c = this.nodes[j].pos;
+        const d = this.nodes[(j + 1) % n].pos;
+        const den = (b.x - a.x) * (d.z - c.z) - (b.z - a.z) * (d.x - c.x);
+        if (Math.abs(den) < 1e-6) continue;
+        const t = ((c.x - a.x) * (d.z - c.z) - (c.z - a.z) * (d.x - c.x)) / den;
+        const u = ((c.x - a.x) * (b.z - a.z) - (c.z - a.z) * (b.x - a.x)) / den;
+        if (t < 0 || t >= 1 || u < 0 || u >= 1) continue;
+        const nearI = t < 0.5 ? i : (i + 1) % n;
+        const nearJ = u < 0.5 ? j : (j + 1) % n;
+        return this.nodes[nearI].pos.y < this.nodes[nearJ].pos.y
+          ? { underIdx: nearI, overIdx: nearJ }
+          : { underIdx: nearJ, overIdx: nearI };
+      }
+    }
+    return null;
+  }
+
+  /** Flags every upper node whose deck edge hangs over the lower road corridor (its barriers plus room for the piers) */
+  private markBridgeNodes(): void {
+    if (!this.crossover) return;
+    const n = this.nodes.length;
+    const { underIdx, overIdx } = this.crossover;
+    const under = this.nodes[underIdx];
+    const flatLen = Math.hypot(under.tangent.x, under.tangent.z);
+    const corridor = Math.max(under.leftBarrierDist, under.rightBarrierDist) + 5;
+    for (let k = -14; k <= 14; k++) {
+      const nd = this.nodes[(overIdx + k + n) % n];
+      for (const lat of [-(nd.leftBarrierDist + 2), 0, nd.rightBarrierDist + 2]) {
+        const dx = nd.pos.x + nd.right.x * lat - under.pos.x;
+        const dz = nd.pos.z + nd.right.z * lat - under.pos.z;
+        if (Math.abs(dx * under.tangent.z - dz * under.tangent.x) / flatLen < corridor) nd.isBridge = true;
+      }
+    }
   }
 
   /**
@@ -1003,7 +1373,7 @@ export class Circuit {
 
   /**
    * Configures authentic per-section barrier distances, open paved escape zones,
-   * and outer gravel traps for Monza, Red Bull Ring, Spa, Monaco and Silverstone, with curvature-safe inner clamping.
+   * and outer gravel traps for Monza, Red Bull Ring, Spa, Monaco, Silverstone and Suzuka, with curvature-safe inner clamping.
    */
   private configureRunoffsAndBarriers(): void {
     const n = this.nodes.length;
@@ -1011,6 +1381,7 @@ export class Circuit {
     const isSpa = this.def.id === 'spa';
     const isMonaco = this.def.id === 'monaco';
     const isSilverstone = this.def.id === 'silverstone';
+    const isSuzuka = this.def.id === 'suzuka';
 
     for (let i = 0; i < n; i++) {
       const nd = this.nodes[i];
@@ -1021,6 +1392,22 @@ export class Circuit {
       let leftType: RunoffType = 'grass';
       let rightType: RunoffType = 'grass';
       let isEscape = false;
+      const applyZones = (zones: RunoffZone[]): void => {
+        const pad = 0.008; // surfaces run past the wide section so paving and gravel taper out with the barrier flare
+        for (const [from, to, side, dist, type, gravelFrom] of zones) {
+          if (p < from - pad || p > to + pad) continue;
+          const wide = p >= from && p <= to;
+          if (side === 1) {
+            if (wide) rightDist = dist;
+            rightType = type;
+            nd.rightGravelFrom = Math.min(nd.rightGravelFrom, gravelFrom);
+          } else {
+            if (wide) leftDist = dist;
+            leftType = type;
+            nd.leftGravelFrom = Math.min(nd.leftGravelFrom, gravelFrom);
+          }
+        }
+      };
 
       if (isMonza) {
         if (p < 0.135 || p > 0.975) {
@@ -1132,7 +1519,7 @@ export class Circuit {
           rightDist = 15.0;
           rightType = 'asphalt';
         }
-        const zones: Array<[number, number, 1 | -1, number, RunoffType, number]> = [
+        const zones: RunoffZone[] = [
           [0.07, 0.115, -1, 46, 'asphalt', Infinity], // T1 Abbey
           [0.118, 0.146, 1, 26, 'asphalt', Infinity], // T2 Farm
           [0.15, 0.181, -1, 38, 'asphalt', 26], // T3 Village
@@ -1149,18 +1536,44 @@ export class Circuit {
           [0.934, 0.957, 1, 34, 'asphalt', Infinity], // T16 Club (left)
           [0.952, 0.985, -1, 44, 'asphalt', 28], // T17-18 Club (long right)
         ];
-        const pad = 0.008; // surfaces run past the wide section so paving and gravel taper out with the barrier flare
-        for (const [from, to, side, dist, type, gravelFrom] of zones) {
-          if (p < from - pad || p > to + pad) continue;
-          const wide = p >= from && p <= to;
-          if (side === 1) {
-            if (wide) rightDist = dist;
-            rightType = type;
-            nd.rightGravelFrom = Math.min(nd.rightGravelFrom, gravelFrom);
-          } else {
-            if (wide) leftDist = dist;
-            leftType = type;
-            nd.leftGravelFrom = Math.min(nd.leftGravelFrom, gravelFrom);
+        applyZones(zones);
+      } else if (isSuzuka) {
+        // Suzuka: narrow old-school verges with deep gravel outside the corners, same zone format as Silverstone
+        if (p < 0.07 || p > 0.95) {
+          // Main Straight: pit wall on the right (infield), grandstands on the left
+          leftDist = 18.0;
+          rightDist = 15.0;
+          rightType = 'asphalt';
+        } else {
+          leftDist = 19.0;
+          rightDist = 19.0;
+        }
+        applyZones([
+          [0.077, 0.125, -1, 46, 'asphalt', 22], // T1-2 First Curve
+          [0.145, 0.228, -1, 25, 'gravel', Infinity], // T3-6 Esses
+          [0.145, 0.228, 1, 25, 'gravel', Infinity], // T3-6 Esses
+          [0.242, 0.292, 1, 28, 'gravel', Infinity], // T7 Dunlop
+          [0.34, 0.366, -1, 28, 'gravel', Infinity], // T8 Degner 1
+          [0.374, 0.388, -1, 30, 'asphalt', 17], // T9 Degner 2
+          [0.452, 0.478, 1, 36, 'asphalt', 20], // T11 Hairpin
+          [0.514, 0.578, -1, 14, 'grass', Infinity], // T12 200R, only 36 m from the back straight alongside
+          [0.68, 0.76, -1, 14, 'grass', Infinity], // Back Straight, beside 200R
+          [0.596, 0.662, 1, 46, 'asphalt', 22], // T13-14 Spoon
+          [0.822, 0.842, 1, 30, 'asphalt', 20], // T15 130R
+          [0.88, 0.902, -1, 28, 'asphalt', Infinity], // T16 Casio Triangle
+          [0.88, 0.902, 1, 24, 'asphalt', Infinity], // T17 Casio Triangle
+          [0.908, 0.936, -1, 26, 'asphalt', 18], // T18 Last Curve
+        ]);
+        if (this.crossover) {
+          // Crossover: both roads run between close walls, paved to the barrier, so neither can spill into the other
+          const stepLen = this.totalLength / n;
+          const fromUnder = (i - this.crossover.underIdx) * stepLen;
+          const fromOver = (i - this.crossover.overIdx) * stepLen;
+          const inUnderpass = Math.abs(fromUnder) < 60;
+          if (inUnderpass || (fromOver > -110 && fromOver < 62)) {
+            leftDist = rightDist = this.halfWidth + (inUnderpass ? 3.4 : 2.6);
+            leftType = rightType = 'asphalt';
+            nd.leftGravelFrom = nd.rightGravelFrom = Infinity;
           }
         }
       } else {
@@ -1440,12 +1853,26 @@ export class Circuit {
     return false;
   }
 
-  public samplePoint(x: number, z: number, hintIndex = -1): TrackSample {
+  /**
+   * Projects a world position onto the nearest track section.
+   * Where the lap crosses over itself two sections share the same (x, z), so on figure-8 circuits the right deck is
+   * picked by elevation: `y` when given, otherwise the height of the hinted node. `hintIndex` (the previous sample's
+   * index) also restricts the search to the ±200 m around it, which never contains both decks.
+   */
+  public samplePoint(x: number, z: number, hintIndex = -1, y?: number): TrackSample {
     const n = this.nodes.length;
     let bestIdx = 0;
     let bestDistSq = Infinity;
+    const hasHint = hintIndex >= 0 && hintIndex < n;
+    const refY = this.crossover ? y ?? (hasHint ? this.nodes[hintIndex].pos.y : undefined) : undefined;
+    // Squared-distance penalty for nodes on another deck; zero within 3 m so gradients never skew the projection
+    const deckPenalty = (nodeY: number): number => {
+      if (refY === undefined) return 0;
+      const excess = Math.max(0, Math.abs(refY - nodeY) - 3);
+      return excess * excess * 12;
+    };
 
-    if (hintIndex >= 0 && hintIndex < n) {
+    if (hasHint) {
       const windowRadius = 34;
       for (let offset = -windowRadius; offset <= windowRadius; offset++) {
         const idx = (hintIndex + offset + n) % n;
@@ -1460,13 +1887,15 @@ export class Circuit {
       }
     }
 
-    if (bestDistSq > 4500) {
+    // Search the whole lap when the hint is missing, far away, or on the other deck from the caller's `y`
+    const wrongDeck = y !== undefined && deckPenalty(this.nodes[bestIdx].pos.y) > 0;
+    if (bestDistSq > 4500 || wrongDeck) {
       bestDistSq = Infinity;
       for (let i = 0; i < n; i++) {
         const p = this.nodes[i].pos;
         const dx = x - p.x;
         const dz = z - p.z;
-        const dSq = dx * dx + dz * dz;
+        const dSq = dx * dx + dz * dz + deckPenalty(p.y);
         if (dSq < bestDistSq) {
           bestDistSq = dSq;
           bestIdx = i;
