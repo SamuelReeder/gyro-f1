@@ -8,6 +8,25 @@ export interface AIDot {
   color: string;
 }
 
+export interface AIInteractionResult {
+  /** 0..1 aerodynamic tow strength when drafting 3–35m directly behind a rival car */
+  slipstream: number;
+  /** Optional collision impulse if player car overlaps a rival AI car */
+  collision: {
+    /** World push-out that separates the player from the rival (m) */
+    pushX: number;
+    pushZ: number;
+    /** Unit contact normal, pointing from the rival toward the player */
+    normalX: number;
+    normalZ: number;
+    /** Closing speed along the normal (m/s); 0 when resting or already separating */
+    relSpeedMs: number;
+    hitWorldX: number;
+    hitWorldY: number;
+    hitWorldZ: number;
+  } | null;
+}
+
 interface Livery {
   primary: string;
   secondary: string;
@@ -43,6 +62,12 @@ const SIDE_CLEARANCE = 2.7; // lateral centre-to-centre spacing when passing/alo
 const OVERLAP_LAT = 2.2; // |Δlat| below which two cars are on a collision line
 const LAUNCH_SPEED_MS = 1.5;
 const MAX_DT = 0.1;
+const HIT_HALF_WIDTH = 2.15 / 2; // player <-> AI contact envelope (wheel-to-wheel)
+const HIT_HALF_LENGTH = 4.8 / 2;
+const HIT_MAX_HEIGHT_DIFF = 2.5; // ignore cars on the other level of a flyover
+const HIT_ENTRY_WINDOW = 0.05; // s: overlap deeper than this much closing travel did not start on that axis
+const HIT_SLOP = 0.01; // m: touching is not overlapping (keeps a just-resolved contact from re-triggering on another axis)
+const HIT_AI_DV = 0.6; // AI share of the closing speed (equal masses, restitution ~0.2)
 
 type MatKey = 'primary' | 'secondary' | 'accent' | 'carbon' | 'helmet' | 'visor' | 'halo';
 
@@ -182,6 +207,131 @@ export class AICarManager {
     }
 
     return this.collectDots();
+  }
+
+  /**
+   * Slipstream + car-to-car contact for the player. Call once per simulated frame after `update()`:
+   * a contact also nudges the struck AI car (position, speed and lateral velocity).
+   */
+  public queryPlayerInteraction(
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    playerYaw: number,
+    playerVx: number,
+    playerVz: number
+  ): AIInteractionResult {
+    const result: AIInteractionResult = { slipstream: 0, collision: null };
+    if (!this.enabled) return result;
+
+    const { smoothstep } = THREE.MathUtils;
+    const fX = -Math.sin(playerYaw);
+    const fZ = -Math.cos(playerYaw);
+    const rX = -fZ;
+    const rZ = fX;
+    let hitCar: CarState | null = null;
+    let hitDepth = 0;
+
+    for (const car of this.cars) {
+      if (Math.abs(car.root.position.y - playerY) > HIT_MAX_HEIGHT_DIFF) continue;
+      const dx = car.x - playerX;
+      const dz = car.z - playerZ;
+      const ahead = dx * fX + dz * fZ;
+      const side = dx * rX + dz * rZ;
+      const yaw = car.root.rotation.y;
+      const aiFX = -Math.sin(yaw);
+      const aiFZ = -Math.cos(yaw);
+      const cosRel = fX * aiFX + fZ * aiFZ;
+
+      // Tow: builds from 3 m, full at 8–16 m, gone by 36 m; none from cars facing the other way
+      const tow =
+        smoothstep(ahead, 3, 8) *
+        (1 - smoothstep(ahead, 16, 36)) *
+        (1 - smoothstep(Math.abs(side), 0.8, 2.4)) *
+        Math.max(0, cosRel);
+      result.slipstream = Math.max(result.slipstream, tow);
+
+      if (Math.hypot(dx, dz) > 2 * Math.hypot(HIT_HALF_WIDTH, HIT_HALF_LENGTH)) continue;
+
+      // Oriented-box overlap (separating axis test on both cars' forward/right axes)
+      const trackYaw = yaw + car.heading;
+      const tX = -Math.sin(trackYaw);
+      const tZ = -Math.cos(trackYaw);
+      const relVx = playerVx - (tX * car.v - tZ * car.latVel);
+      const relVz = playerVz - (tZ * car.v + tX * car.latVel);
+      const absCos = Math.abs(cosRel);
+      const absSin = Math.abs(rX * aiFX + rZ * aiFZ);
+      const projLength = HIT_HALF_LENGTH * absCos + HIT_HALF_WIDTH * absSin;
+      const projWidth = HIT_HALF_WIDTH * absCos + HIT_HALF_LENGTH * absSin;
+      let depth = Infinity;
+      let entryT = Infinity;
+      let nX = 0;
+      let nZ = 0;
+      let closing = 0;
+      let separated = false;
+      for (let i = 0; i < 4; i++) {
+        let aX = i === 0 ? fX : i === 1 ? rX : i === 2 ? aiFX : -aiFZ;
+        let aZ = i === 0 ? fZ : i === 1 ? rZ : i === 2 ? aiFZ : aiFX;
+        const dist = dx * aX + dz * aZ;
+        const overlap = (i % 2 === 0 ? HIT_HALF_LENGTH + projLength : HIT_HALF_WIDTH + projWidth) - Math.abs(dist);
+        if (overlap <= HIT_SLOP) {
+          separated = true;
+          break;
+        }
+        if (dist > 0) {
+          aX = -aX;
+          aZ = -aZ;
+        }
+        // Prefer the axis the cars met on most recently, so a fast offset rear-end shunt is not
+        // mistaken for a side rub; resting contacts fall back to the shallowest axis.
+        const vClose = -(relVx * aX + relVz * aZ);
+        let t = vClose > 0 ? overlap / vClose : Infinity;
+        if (t > HIT_ENTRY_WINDOW) t = Infinity;
+        if (t < entryT || (t === entryT && overlap < depth)) {
+          entryT = t;
+          depth = overlap;
+          nX = aX;
+          nZ = aZ;
+          closing = Math.max(0, vClose);
+        }
+      }
+      if (separated || depth <= hitDepth) continue;
+
+      // Contact point: centre of the overlap region in the player's frame
+      const hitF =
+        (Math.max(-HIT_HALF_LENGTH, ahead - projLength) + Math.min(HIT_HALF_LENGTH, ahead + projLength)) * 0.5;
+      const hitR = (Math.max(-HIT_HALF_WIDTH, side - projWidth) + Math.min(HIT_HALF_WIDTH, side + projWidth)) * 0.5;
+      hitCar = car;
+      hitDepth = depth;
+      result.collision = {
+        pushX: nX * depth,
+        pushZ: nZ * depth,
+        normalX: nX,
+        normalZ: nZ,
+        relSpeedMs: closing,
+        hitWorldX: playerX + fX * hitF + rX * hitR,
+        hitWorldY: playerY + 0.3,
+        hitWorldZ: playerZ + fZ * hitF + rZ * hitR,
+      };
+    }
+
+    const hit = result.collision;
+    if (hitCar && hit) {
+      // Rival gives way sideways by up to half the overlap and takes its share of the impulse
+      const trackYaw = hitCar.root.rotation.y + hitCar.heading;
+      const nFwd = -hit.normalX * Math.sin(trackYaw) - hit.normalZ * Math.cos(trackYaw);
+      const nRight = hit.normalX * Math.cos(trackYaw) - hit.normalZ * Math.sin(trackYaw);
+      const maxLat = this.circuit.halfWidth - CAR_HALF_WIDTH - 0.15;
+      const latBefore = hitCar.lat;
+      hitCar.lat = clamp(hitCar.lat - nRight * hitDepth * 0.5, -maxLat, maxLat);
+      const playerPush = hitDepth + (hitCar.lat - latBefore) * nRight;
+      hit.pushX = hit.normalX * playerPush;
+      hit.pushZ = hit.normalZ * playerPush;
+      hitCar.v = Math.max(0, hitCar.v - nFwd * hit.relSpeedMs * HIT_AI_DV);
+      hitCar.latVel -= nRight * hit.relSpeedMs * HIT_AI_DV;
+      this.placeCar(hitCar);
+    }
+    return result;
   }
 
   // ---------------------------------------------------------------------------------------------
