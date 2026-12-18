@@ -97,7 +97,15 @@ function createRunoffAsphaltTexture(trackId: TrackId): THREE.CanvasTexture {
   }
   ctx.putImageData(img, 0, 0);
 
-  if (trackId === 'redbullring') {
+  if (trackId === 'spa') {
+    // Iconic Spa-Francorchamps painted Belgian red/yellow striped runoff aprons!
+    for (let y = 0; y < 512; y += 96) {
+      ctx.fillStyle = 'rgba(214, 26, 32, 0.74)';
+      ctx.fillRect(0, y, 160, 48);
+      ctx.fillStyle = 'rgba(246, 196, 0, 0.74)';
+      ctx.fillRect(0, y + 48, 160, 48);
+    }
+  } else if (trackId === 'redbullring') {
     // Iconic Red Bull Ring painted Austrian red/white runoff chevron stripes!
     ctx.fillStyle = 'rgba(218, 28, 34, 0.72)';
     for (let y = 0; y < 512; y += 96) {
@@ -138,6 +146,12 @@ function createKerbTexture(trackId: TrackId): THREE.CanvasTexture {
     ctx.fillRect(0, 128, 128, 128);
     ctx.fillStyle = '#d91a21';
     ctx.fillRect(0, 256, 128, 128);
+  } else if (trackId === 'spa') {
+    // Belgian red-and-yellow FIA kerbs
+    ctx.fillStyle = '#d8161e';
+    ctx.fillRect(0, 0, 128, 192);
+    ctx.fillStyle = '#f5c400';
+    ctx.fillRect(0, 192, 128, 192);
   } else {
     ctx.fillStyle = '#e0161e';
     ctx.fillRect(0, 0, 128, 192);
@@ -169,6 +183,11 @@ function createApronTexture(trackId: TrackId): THREE.CanvasTexture {
 
   ctx.fillStyle = trackId === 'monza' ? '#1c6d3b' : '#b81c22';
   ctx.fillRect(88, 0, 40, 256);
+  if (trackId === 'spa') {
+    // Alternating red/yellow painted verge blocks
+    ctx.fillStyle = '#e0b400';
+    for (let y = 32; y < 256; y += 64) ctx.fillRect(88, y, 40, 32);
+  }
 
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   for (let y = 0; y < 256; y += 64) {
@@ -580,6 +599,21 @@ function createAustrianFlagTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 96, 64);
   ctx.fillStyle = '#f7f8fa';
   ctx.fillRect(0, 21, 96, 22);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Belgian black-yellow-red vertical tricolour flag */
+function createBelgianFlagTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ['#111111', '#f6d000', '#e0202a'].forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(i * 32, 0, 32, 64);
+  });
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -1453,6 +1487,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0xedf2f7, roughness: 0.45 });
 
   const isMonzaTrack = circuit.def.id === 'monza';
+  const isSpaTrack = circuit.def.id === 'spa';
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x8b95a3, metalness: 0.7, roughness: 0.35 });
   const fasciaMat = new THREE.MeshStandardMaterial({ map: createTricoloreTexture(), roughness: 0.5 });
   const columnMats: THREE.Matrix4[] = [];
@@ -1542,6 +1577,86 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   addInstanced(unitBox, standShellMat, upperWallMats);
   addInstanced(new THREE.CylinderGeometry(0.2, 0.26, 1, 8), steelMat, columnMats);
 
+  if (isSpaTrack) {
+    // --- 9b. Towering covered Eau Rouge / Raidillon hillside grandstand (terraced segments stepping up the climb) ---
+    const segLen = 36;
+    const tiers = 10;
+    const tierStep = 2.6;
+    const tierRise = 1.64;
+    const deckDepth = Math.hypot(tiers * tierStep, tiers * tierRise);
+    const standTop = tiers * tierRise;
+    const erDeckGeo = new THREE.PlaneGeometry(segLen, deckDepth);
+    const erBannerTex = createBridgeBannerTexture('EAU ROUGE · RAIDILLON');
+    erBannerTex.wrapS = THREE.RepeatWrapping;
+    erBannerTex.repeat.set(0.5, 1);
+    const erBannerMat = new THREE.MeshStandardMaterial({ map: erBannerTex, roughness: 0.4 });
+    const erTierMats: THREE.Matrix4[] = [];
+    const erRoofMats: THREE.Matrix4[] = [];
+    const erColMats: THREE.Matrix4[] = [];
+    const erStart = Math.floor(0.258 * n);
+    for (let k = 0; k < 5; k++) {
+      const nd = nodes[(erStart + k * 5) % n];
+      const lat = nd.rightBarrierDist + 14;
+      const sp = nd.pos.clone().addScaledVector(nd.right, lat);
+      if (!clearOfTrack(sp.x, sp.z, 10) || !isFree(sp.x, sp.z, 12)) continue;
+      const seg = new THREE.Group();
+      seg.position.set(sp.x, terrainHeightAt(sp.x, sp.z) - 0.4, sp.z);
+      seg.rotation.y = Math.atan2(-nd.tangent.x, -nd.tangent.z);
+      seg.updateMatrix();
+      const toSeg = (m: THREE.Matrix4) => seg.matrix.clone().multiply(m);
+      for (let t = 0; t < tiers; t++) {
+        const h = (t + 1) * tierRise + 4;
+        erTierMats.push(toSeg(composeMatrix(t * tierStep, h / 2 - 4, 0, 0, 0, 0, tierStep, h, segLen)));
+      }
+      const deck = new THREE.Mesh(erDeckGeo, crowdMat);
+      deck.rotation.order = 'YXZ';
+      deck.rotation.set(-Math.atan2(tierRise, tierStep), -Math.PI / 2, 0);
+      deck.position.set((tiers * tierStep) / 2 - 1.3, standTop / 2 + 0.35, 0);
+      // Rear wall + cantilevered roof canopy + banner fascia facing the track
+      erTierMats.push(toSeg(composeMatrix(tiers * tierStep + 1, (standTop + 10) / 2 - 2, 0, 0, 0, 0, 2, standTop + 12, segLen)));
+      erRoofMats.push(toSeg(composeMatrix(tiers * tierStep / 2, standTop + 9.6, 0, 0, 0, 0.05, tiers * tierStep + 8, 0.7, segLen + 0.4)));
+      for (const cz of [-segLen / 2 + 2, 0, segLen / 2 - 2]) {
+        erColMats.push(toSeg(composeMatrix(tiers * tierStep - 0.5, standTop / 2 + 4.5, cz, 0, 0, 0, 1, standTop + 9, 1)));
+      }
+      const fascia = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.6, segLen), [
+        standShellMat, erBannerMat, standShellMat, standShellMat, standShellMat, standShellMat,
+      ]);
+      fascia.position.set(-4.0, standTop + 8.6, 0);
+      seg.add(deck, fascia);
+      group.add(seg);
+      occupied.push({ x: sp.x, z: sp.z, r: 24 });
+      const back = new THREE.Vector3(tiers * tierStep, 0, 0).applyMatrix4(seg.matrix);
+      occupied.push({ x: back.x, z: back.z, r: 20 });
+    }
+    addInstanced(unitBox, standShellMat, erTierMats);
+    addInstanced(unitBox, canopyMat, erRoofMats);
+    addInstanced(new THREE.CylinderGeometry(0.35, 0.45, 1, 8), steelMat, erColMats);
+
+    // --- 9c. Spa endurance pit complex: glazed paddock-club upper level, race-control tower & banner ---
+    const spaGlassMat = new THREE.MeshStandardMaterial({ color: 0x1d3550, metalness: 0.6, roughness: 0.15 });
+    const spaBannerTex = createBridgeBannerTexture('SPA-FRANCORCHAMPS');
+    spaBannerTex.wrapS = THREE.RepeatWrapping;
+    spaBannerTex.repeat.set(4, 1);
+    const spaBannerMat = new THREE.MeshStandardMaterial({ map: spaBannerTex, roughness: 0.4 });
+    const clubLevel = new THREE.Mesh(new THREE.BoxGeometry(12, 5, 175), [
+      spaGlassMat, pitSideMat, pitSideMat, pitSideMat, pitSideMat, pitSideMat,
+    ]);
+    clubLevel.position.set(-1, 13.7, 0);
+    const clubRoof = new THREE.Mesh(new THREE.BoxGeometry(20, 0.8, 182), canopyMat);
+    clubRoof.position.set(1, 16.6, 0);
+    const clubBanner = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.2, 170), [
+      spaBannerMat, pitSideMat, pitSideMat, pitSideMat, pitSideMat, pitSideMat,
+    ]);
+    clubBanner.position.set(5.4, 17.9, 0);
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(9, 28, 9), pitSideMat);
+    tower.position.set(-3, 14, -96);
+    const towerCab = new THREE.Mesh(new THREE.BoxGeometry(11, 4, 11), spaGlassMat);
+    towerCab.position.set(-3, 30, -96);
+    const towerCap = new THREE.Mesh(new THREE.BoxGeometry(12, 0.8, 12), canopyMat);
+    towerCap.position.set(-3, 32.4, -96);
+    pitBuilding.add(clubLevel, clubRoof, clubBanner, tower, towerCab, towerCap);
+  }
+
   // --- 10. 150m / 100m / 50m Braking Marker Boards ---
   const boardTextures: Record<number, THREE.CanvasTexture> = {
     150: createBrakingBoardTexture(150),
@@ -1577,7 +1692,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       const barrierDist = side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist;
 
       // 2 depth rows of woodland trees for authentic Monza Royal Park / Spielberg forest density!
-      const rows = isAlpine ? 2 : 2;
+      const rows = isSpaTrack ? 3 : 2;
       for (let r = 0; r < rows; r++) {
         const hash = Math.sin(i * 12.9898 + side * 78.233 + r * 37.719) * 43758.5453;
         const rnd = hash - Math.floor(hash);
@@ -1590,6 +1705,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
         const check = circuit.samplePoint(px, pz);
         const nearestBarrier = check.lateralOffset >= 0 ? nodes[check.index].rightBarrierDist : nodes[check.index].leftBarrierDist;
         if (Math.abs(check.lateralOffset) < nearestBarrier + 5.5) continue;
+        if (isSpaTrack && !isFree(px, pz, 3)) continue; // keep the Ardennes forest out of Spa grandstands/pits
 
         treePlacements.push({
           x: px,
@@ -1598,7 +1714,8 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
           scale: 0.85 + rnd * 0.75,
           rotY: rnd * Math.PI * 2,
           // Monza = 90% lush Royal Park broadleaf oaks; Red Bull Ring = 70% multi-tiered alpine spruce + 30% oaks
-          isPine: isAlpine ? rnd < 0.72 : rnd < 0.1,
+          // Spa = dense Ardennes mix (~55% spruce/pine + broadleaf beech/oak)
+          isPine: isSpaTrack ? rnd < 0.55 : isAlpine ? rnd < 0.72 : rnd < 0.1,
         });
       }
     }
@@ -1868,7 +1985,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     }
     addInstanced(unitBox, new THREE.MeshStandardMaterial({ map: createStoneWallTexture(), roughness: 0.96 }), wallMats);
     addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x8a8273, roughness: 0.9 }), copingMats);
-  } else {
+  } else if (!isSpaTrack) {
     // 12d. Giant stylised steel Bull monument on a grassy infield knoll
     const bullX = 170;
     const bullZ = -260;
@@ -2020,6 +2137,14 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       if (!clearOfTrack(p.x, p.z, 1.5) || !isFree(p.x, p.z, 1.5)) continue;
       addFlag(p.x, nd.pos.y - 1.5, p.z, Math.atan2(-nd.tangent.x, -nd.tangent.z) + Math.PI / 2);
     }
+  } else {
+    // 12j. Belgian tricolour flags along the Spa main-straight outer fence (skipping grandstands)
+    for (let i = 0; i < 120; i += 9) {
+      const nd = nodes[i];
+      const p = nd.pos.clone().addScaledVector(nd.right, nd.rightBarrierDist + 2.6);
+      if (!clearOfTrack(p.x, p.z, 1.5) || !isFree(p.x, p.z, 1.5)) continue;
+      addFlag(p.x, nd.pos.y - 1.5, p.z, Math.atan2(-nd.tangent.x, -nd.tangent.z) + Math.PI / 2);
+    }
   }
 
   // 12g. Red/white tyre-wall stacks in front of the outer barrier at gravel-trap braking zones (both tracks)
@@ -2112,19 +2237,23 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   addInstanced(unitBox, standShellMat, sPlinths);
   addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0xe10600, emissive: 0x7a0000, roughness: 0.4 }), sCaps);
 
-  // Austrian banner flags (RBR only; arrays stay empty on Monza)
+  // Austrian (RBR) / Belgian (Spa) banner flags; arrays stay empty on Monza
   addInstanced(new THREE.CylinderGeometry(0.07, 0.1, 1, 6), steelMat, flagPoleMats);
   const flagGeo = new THREE.PlaneGeometry(3.2, 2.1);
   flagGeo.translate(1.6, 0, 0);
   addInstanced(
     flagGeo,
-    new THREE.MeshStandardMaterial({ map: createAustrianFlagTexture(), side: THREE.DoubleSide, roughness: 0.8 }),
+    new THREE.MeshStandardMaterial({
+      map: isSpaTrack ? createBelgianFlagTexture() : createAustrianFlagTexture(),
+      side: THREE.DoubleSide,
+      roughness: 0.8,
+    }),
     flagMats
   );
 
   // Distant horizon mountain ridge
   const mountainMat = new THREE.MeshStandardMaterial({
-    color: 0x4b627d,
+    color: isSpaTrack ? 0x3f5a4a : 0x4b627d,
     roughness: 0.95,
     flatShading: true,
   });
@@ -2132,7 +2261,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   for (let i = 0; i < peakCount; i++) {
     const ang = (i / peakCount) * Math.PI * 2;
     const rad = Math.max(spanX, spanZ) * 0.62 + (i % 3) * 180;
-    const h = (isAlpine ? 185 : 85) + ((i * 53) % 135);
+    const h = (isSpaTrack ? 95 : isAlpine ? 185 : 85) + ((i * 53) % 135);
     const w = 240 + ((i * 29) % 150);
     const peak = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6), mountainMat);
     peak.position.set(centerX + Math.cos(ang) * rad, h * 0.35 - 10, centerZ + Math.sin(ang) * rad);
