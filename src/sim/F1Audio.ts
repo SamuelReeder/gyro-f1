@@ -503,6 +503,34 @@ export class F1Audio {
   }
 
   /**
+   * F1 TV broadcast race-start tone: 620 Hz 110ms beep per red light, crisp 1040 Hz 220ms on LIGHTS OUT.
+   */
+  public playStartBeep(lightsOut = false): void {
+    if (!this.initialized || !this.ctx || !this.transientBus || !this.enabled) return;
+    const ctx = this.ctx;
+    const start = ctx.currentTime + 0.005;
+    const freq = lightsOut ? 1040 : 620;
+    const dur = lightsOut ? 0.22 : 0.11;
+    const peak = lightsOut ? 0.3 : 0.24;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const env = ctx.createGain();
+    // Flat-topped broadcast tone with ~5ms click-free attack/release
+    env.gain.setValueAtTime(0, start);
+    env.gain.linearRampToValueAtTime(peak, start + 0.005);
+    env.gain.setValueAtTime(peak, start + dur - 0.006);
+    env.gain.linearRampToValueAtTime(0, start + dur);
+    osc.connect(env).connect(this.transientBus);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+  }
+
+  /**
    * Upshift: sharp 45ms ignition-cut torque dip + low-mid exhaust "BRAP" pop burst.
    */
   private triggerUpshiftCutAndPop(now: number, load: number): void {
@@ -832,16 +860,21 @@ export class F1Audio {
     this.engineGain!.gain.setTargetAtTime(clamp(engVol, 0.28, 0.78), now, 0.016);
 
     // --- 4. Realistic MGU-K / Straight-Cut Gearbox Whine (strictly speed-linked, <= 0.038) ---
-    const whineHz = 340 + speedMs * 24.0;
-    this.oscGearbox!.frequency.setTargetAtTime(whineHz, now, 0.025);
+    // 2026 ERS: Overtake deploy = crisp upward electric surge; harvesting = slower regen pitch glide down
+    const ersOvertake = !!t.ers?.overtakeActive;
+    const ersHarvest = !ersOvertake && !!t.ers?.harvesting;
+    const ersPitchMul = ersOvertake ? 1.14 : ersHarvest ? 0.86 : 1;
+    const whineHz = (340 + speedMs * 24.0) * ersPitchMul;
+    this.oscGearbox!.frequency.setTargetAtTime(whineHz, now, ersHarvest ? 0.14 : 0.025);
     this.gearboxFilter!.frequency.setTargetAtTime(
-      clamp(1200 + speedMs * 24, 1200, 3400),
+      clamp(1200 + speedMs * 24 + (ersOvertake ? 900 : 0), 1200, 4300),
       now,
       0.03
     );
     const speedWhineNorm = clamp((speedMs - 2.5) / 76, 0, 1);
-    const whineLoad = 0.52 + throttle * 0.30 + brake * 0.26; // slight MGU-K regen highlight under braking
-    const whineGain = clamp(speedWhineNorm * 0.034 * whineLoad, 0, 0.038);
+    const whineLoad =
+      0.52 + throttle * 0.30 + brake * 0.26 + (ersOvertake ? 0.34 : ersHarvest ? 0.2 : 0); // MGU-K deploy/regen
+    const whineGain = clamp(speedWhineNorm * 0.034 * whineLoad, 0, ersOvertake || ersHarvest ? 0.048 : 0.038);
     this.gearboxGain!.gain.setTargetAtTime(whineGain, now, 0.03);
 
     // --- 5. Tire Scrub, Front Lockup Screech, Restrained Wind & Kerb Thuds ---
