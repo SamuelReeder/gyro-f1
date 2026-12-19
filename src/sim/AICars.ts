@@ -137,8 +137,7 @@ const LIMP_SPEED_MS = 42; // three-wheeled / bent-suspension pace
 const MAX_DEBRIS_EVENTS = 12;
 
 // Starting grid, shared with TrackBuilder so the painted boxes and the cars always agree
-export const GRID_PLAYER_NODE = 10; // Circuit.getStartTransform()
-export const GRID_LINE_NODE = 22; // start/finish line
+export const GRID_LINE_NODE = 0; // start/finish line
 export const GRID_PLAYER_SLOT = 5; // the player starts P6
 export const GRID_LATERAL_M = 3.1;
 /** Front line of a painted box sits this far ahead of the centre of the car parked in it */
@@ -146,7 +145,7 @@ export const GRID_NOSE_M = 2.95;
 
 /** Arc length (m, unwrapped: may be negative) of the car centre in a grid slot; slot 0 = pole. */
 export function gridSlotDistance(circuit: Circuit, slot: number): number {
-  const playerS = circuit.nodes[GRID_PLAYER_NODE].dist;
+  const playerS = circuit.nodes[circuit.gridIndex].dist - circuit.totalLength;
   const lineS = circuit.nodes[GRID_LINE_NODE].dist;
   // The FIA 8 m stagger, closed up slightly where pole would otherwise sit over the line
   const spacing = Math.min(8, (lineS - playerS - GRID_NOSE_M - 1) / GRID_PLAYER_SLOT);
@@ -169,7 +168,7 @@ interface CarState {
   frontWing: THREE.Object3D;
   rearWing: THREE.Object3D;
   wheelPivots: THREE.Object3D[]; // WHEEL_PARTS order
-  spinners: THREE.Object3D[];
+  spinners: THREE.Mesh[];
   ledMat: THREE.MeshBasicMaterial;
   s: number; // distance along circuit (m), [0, L)
   lap: number;
@@ -228,6 +227,7 @@ export class AICarManager {
   private readonly obstacles: Obstacle[] = [];
   private readonly dots: AIDot[] = [];
   private launched = false;
+  private wet = false;
   private playerHint = -1;
   private readonly tmpTan = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
@@ -266,7 +266,7 @@ export class AICarManager {
   public resetGrid(): void {
     const c = this.circuit;
     const L = c.totalLength;
-    const startS = c.nodes[GRID_PLAYER_NODE].dist;
+    const startS = c.nodes[c.gridIndex].dist;
     const maxLat = c.halfWidth - 1.2;
     this.launched = false;
     this.debrisEvents = [];
@@ -338,7 +338,18 @@ export class AICarManager {
     return events;
   }
 
-  public update(dt: number, playerX: number, playerZ: number, playerSpeedMs: number): AIDot[] {
+  public update(dt: number, playerX: number, playerZ: number, playerSpeedMs: number, wet = false, playerY?: number): AIDot[] {
+    if (this.wet !== wet) {
+      this.wet = wet;
+      const parts = getSharedParts();
+      for (const car of this.cars) {
+        car.spinners.forEach((wheel, i) => {
+          const front = i < 2;
+          wheel.geometry = wet ? (front ? parts.interFront : parts.interRear)
+            : (front ? parts.frontWheel : parts.rearWheel);
+        });
+      }
+    }
     this.group.visible = this.enabled;
     if (!this.enabled) return [];
     dt = clamp(dt, 0, MAX_DT);
@@ -348,7 +359,7 @@ export class AICarManager {
     const L = c.totalLength;
 
     // Player track position
-    const ps = c.samplePoint(playerX, playerZ, this.playerHint);
+    const ps = c.samplePoint(playerX, playerZ, this.playerHint, playerY);
     this.playerHint = ps.index;
     const player = this.obstacles[this.obstacles.length - 1];
     player.s = ps.progress * L;
@@ -651,7 +662,7 @@ export class AICarManager {
     // A car knocked onto the run-off drives back; it is not snapped onto the road
     const maxLat = Math.max(c.halfWidth - CAR_HALF_WIDTH - 0.15, Math.abs(car.lat));
     const roadLat = c.halfWidth - CAR_HALF_WIDTH - 0.15;
-    const skill = car.driver.skill * (1 - 0.14 * car.damage - (car.wingLost ? 0.06 : 0));
+    const skill = car.driver.skill * (this.wet ? 0.88 : 1) * (1 - 0.14 * car.damage - (car.wingLost ? 0.06 : 0));
 
     // --- Longitudinal target speed: local ideal + braking lookahead
     const idx = car.nodeIdx;
@@ -998,7 +1009,7 @@ class CrashSmoke {
 // Car space: -Z forward, +Y up, ground at 0, origin midway between the axles.
 // -----------------------------------------------------------------------------------------------
 
-type Paint = 'primary' | 'secondary' | 'accent' | 'helmet' | 'carbon' | 'dark' | 'visor' | 'metal' | 'rubber' | 'soft';
+type Paint = 'primary' | 'secondary' | 'accent' | 'helmet' | 'carbon' | 'dark' | 'visor' | 'metal' | 'rubber' | 'soft' | 'intermediate';
 type Vec3 = [number, number, number];
 
 const FIXED_PAINT: Record<Exclude<Paint, keyof Livery>, number> = {
@@ -1007,6 +1018,7 @@ const FIXED_PAINT: Record<Exclude<Paint, keyof Livery>, number> = {
   visor: 0x0a0f1a,
   metal: 0x83898f,
   rubber: 0x121214,
+  intermediate: 0x18b84e,
   soft: 0xe8202a, // Pirelli soft sidewall band
 };
 
@@ -1240,7 +1252,7 @@ function buildRearWing(): Assembly {
 }
 
 /** Tyre, coloured sidewall band, rim and spokes, axle along X. `outer` faces are identical, so one wheel fits both sides. */
-function buildWheel(r: number, w: number): Assembly {
+function buildWheel(r: number, w: number, wet = false): Assembly {
   const b = new AssemblyBuilder();
   const axle: Vec3 = [0, 0, Math.PI / 2];
   const h = w / 2;
@@ -1253,7 +1265,7 @@ function buildWheel(r: number, w: number): Assembly {
   b.add('dark', xf(new THREE.CylinderGeometry(rim, rim, w * 0.72, 24, 1), [0, 0, 0], axle));
   for (const side of [-1, 1]) {
     const face = side * Math.PI / 2;
-    b.add('soft', xf(new THREE.RingGeometry(r - 0.066, r - 0.046, 28), [side * (h + 0.003), 0, 0], [0, face, 0]));
+    b.add(wet ? 'intermediate' : 'soft', xf(new THREE.RingGeometry(r - 0.066, r - 0.046, 28), [side * (h + 0.003), 0, 0], [0, face, 0]));
     b.add('metal', xf(new THREE.RingGeometry(rim - 0.016, rim + 0.004, 28), [side * h * 0.84, 0, 0], [0, face, 0]));
     for (let k = 0; k < 5; k++) {
       const a = (k / 5) * Math.PI * 2;
@@ -1270,6 +1282,8 @@ interface SharedCarParts {
   rearWing: Assembly;
   frontWheel: THREE.BufferGeometry;
   rearWheel: THREE.BufferGeometry;
+  interFront: THREE.BufferGeometry;
+  interRear: THREE.BufferGeometry;
   wheelMat: THREE.Material;
   bodyMat: THREE.Material;
   decalMat: THREE.Material | null;
@@ -1338,6 +1352,8 @@ function getSharedParts(): SharedCarParts {
     chassis: buildChassis(),
     frontWing: buildFrontWing(),
     rearWing: buildRearWing(),
+    interFront: paintAssembly(buildWheel(FRONT_R, FRONT_W, true), noLivery),
+    interRear: paintAssembly(buildWheel(REAR_R, REAR_W, true), noLivery),
     frontWheel: paintAssembly(buildWheel(FRONT_R, FRONT_W), noLivery),
     rearWheel: paintAssembly(buildWheel(REAR_R, REAR_W), noLivery),
     wheelMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.1 }),
@@ -1395,7 +1411,7 @@ function buildCar(driver: AIDriver): CarState {
   rearWing.add(new THREE.Mesh(shared.wingLights, ledMat));
 
   const wheelPivots: THREE.Object3D[] = [];
-  const spinners: THREE.Object3D[] = [];
+  const spinners: THREE.Mesh[] = [];
   for (const front of [true, false]) {
     for (const side of [-1, 1]) {
       const pivot = new THREE.Group();

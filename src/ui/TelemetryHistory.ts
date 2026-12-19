@@ -18,7 +18,7 @@ export interface SectorSplitEvent {
   deltaSec: number | null;
 }
 
-const STORAGE_PREFIX = 'f1gyro.sectors.v1.';
+const STORAGE_PREFIX = 'f1gyro.sectors.v2.';
 const MAX_LAPS = 8;
 
 function asTime(v: unknown): number | null {

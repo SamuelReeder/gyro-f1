@@ -19,7 +19,7 @@ interface GhostLap {
 
 const SAMPLE_INTERVAL_SEC = 1 / 20;
 const MIN_SAMPLES_FOR_LAP = 20;
-const STORAGE_PREFIX = 'f1gyro.ghost.v1.';
+const STORAGE_PREFIX = 'f1gyro.ghost.v2.';
 const STORAGE_MAX_BYTES = 120 * 1024;
 const HIDE_RADIUS_M = 4;
 const FADE_RANGE_M = 6;

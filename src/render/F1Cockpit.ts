@@ -45,11 +45,11 @@ const EXHAUST_GLOW_MAX = 2.2;
 
 // 2026 stance: 1.90 m overall width on narrower tires, shorter wheelbase
 const WHEEL_RADIUS = 0.36;
-const FRONT_TIRE_WIDTH = 0.29;
+const FRONT_TIRE_WIDTH = 0.28;
 const REAR_TIRE_WIDTH = 0.375;
 const FRONT_WHEEL_X = 0.95 - FRONT_TIRE_WIDTH / 2;
 const REAR_WHEEL_X = 0.95 - REAR_TIRE_WIDTH / 2;
-const FRONT_AXLE_Z = -1.92;
+const FRONT_AXLE_Z = -1.90;
 const REAR_AXLE_Z = 1.5;
 const SIDEWALL_INNER_R = 0.214;
 const SIDEWALL_OUTER_R = 0.338;
@@ -909,7 +909,7 @@ function createHelmetTexture(p: LiveryPalette): THREE.CanvasTexture {
   return tex;
 }
 
-function createTireTreadTexture(): THREE.CanvasTexture {
+function createTireTreadTexture(intermediate = false): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
@@ -936,15 +936,35 @@ function createTireTreadTexture(): THREE.CanvasTexture {
     ctx.fillRect(x, y, w, h);
   }
 
-  // Darker inner/outer shoulder scrub bands
-  ctx.fillStyle = 'rgba(8,9,12,0.42)';
-  ctx.fillRect(0, 0, 34, 256);
-  ctx.fillRect(222, 0, 34, 256);
-
+  // Lathe UVs run around the tyre in U and across the crown in V.
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = 'rgba(8,9,12,0.42)';
+    ctx.fillRect(0, side < 0 ? 0 : 196, 256, 60);
+  }
+  if (intermediate) {
+    // Continuous rain channels and staggered drainage sipes. Tile across
+    // the seam and use the same height pattern for grazing highlights.
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = '#030405';
+      ctx.fillRect(0, 126 + side * 14, 256, 4);
+      for (let i = -1; i < 9; i++) {
+        const x = 32 * i + (side === 1 ? 12 : 0);
+        ctx.beginPath();
+        ctx.moveTo(x, 128 + side * 3);
+        ctx.quadraticCurveTo(x + 17, 128 + side * 19, x + 20, 128 + side * 55);
+        ctx.strokeStyle = '#373a3d';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = '#050608';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+      }
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 2);
+  tex.repeat.set(6, 1);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -2116,6 +2136,9 @@ export class F1Cockpit {
   // Pirelli compound sidewalls: lazily cached per compound, swapped on the shared sidewall material
   // (wet track -> Intermediate GREEN sidewalls on all 4 tires)
   private readonly sidewallTexCache = new Map<SidewallKey, THREE.CanvasTexture>();
+  private readonly slickTread = createTireTreadTexture();
+  private readonly rainTread = createTireTreadTexture(true);
+  private readonly treadMaterial: THREE.MeshStandardMaterial;
   private readonly tireSidewallMat: THREE.MeshStandardMaterial;
   private sidewallCompound: SidewallKey = 'soft';
 
@@ -3552,9 +3575,9 @@ export class F1Cockpit {
     // =========================================================================
     // 9. Chamfered-Shoulder 18" Pirelli Slicks (LatheGeometry), Brakes & Suspension
     // =========================================================================
-    const treadTex = createTireTreadTexture();
+    const treadTex = this.slickTread;
     const sidewallTex = this.getSidewallTexture(this.sidewallCompound);
-    const tireTreadMat = new THREE.MeshStandardMaterial({
+    const tireTreadMat = this.treadMaterial = new THREE.MeshStandardMaterial({
       map: treadTex,
       roughness: 0.76,
       metalness: 0.04,
@@ -4181,6 +4204,10 @@ export class F1Cockpit {
     const sidewallKey: SidewallKey = t.weather === 'wet' ? 'inter' : t.tires.compound;
     if (sidewallKey !== this.sidewallCompound) {
       this.sidewallCompound = sidewallKey;
+      const inter = sidewallKey === 'inter';
+      this.treadMaterial.map = inter ? this.rainTread : this.slickTread;
+      this.treadMaterial.bumpMap = inter ? this.rainTread : this.treadMaterial.roughnessMap;
+      this.treadMaterial.roughness = inter ? 0.47 : 0.76;
       const tex = this.getSidewallTexture(this.sidewallCompound);
       this.tireSidewallMat.map = tex;
       this.tireSidewallMat.bumpMap = tex;

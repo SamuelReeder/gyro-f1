@@ -5,6 +5,7 @@ import { GRID_LINE_NODE, GRID_NOSE_M, gridSlotDistance, gridSlotLateral } from '
 export interface BuiltTrackScene {
   group: THREE.Group;
   racingLineMesh: THREE.Mesh;
+  setStartLights: (count: number) => void;
   /** Updates the 3D racing line colors dynamically based on car's live speed vs ideal cornering/braking curve (F1 25 style!) */
   updateDynamicRacingLine: (carNodeIdx: number, carSpeedMs: number) => void;
 }
@@ -392,10 +393,10 @@ function skylineLayers(trackId: TrackId): SkylineLayer[] {
     case 'monza': {
       // Snow-capped Alps filling the north (the main straight runs toward them); low Brianza hills elsewhere
       const north = -Math.PI / 2;
-      const alps = lift(170, 520, 7, 5, 0.8, 3);
+      const alps = lift(45, 145, 7, 5, 0.55, 3);
       return [
-        { radius: R, depth: 620, low: -60, high: 420, foot: 0x68808f, ridge: 0x8b99ac, snowLine: 215, profile: (b) => 60 + alps(b) * (0.1 + 0.9 * bump(b, north, 1.15)) },
-        { radius: R - 130, depth: 300, low: -60, high: 200, foot: 0x3e5a3c, ridge: 0x4e6b50, profile: lift(50, 165, 6, 4, 0.2, 9) },
+        { radius: R, depth: 620, low: -60, high: 420, foot: 0x68808f, ridge: 0x8b99ac, snowLine: 215, profile: (b) => 20 + alps(b) * (0.1 + 0.9 * bump(b, north, 1.15)) },
+        { radius: R - 130, depth: 300, low: -60, high: 200, foot: 0x3e5a3c, ridge: 0x4e6b50, profile: lift(20, 65, 6, 4, 0.2, 9) },
       ];
     }
     case 'redbullring':
@@ -1562,14 +1563,14 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const isMonacoTrack = circuit.def.id === 'monaco';
   const isSilverstoneTrack = circuit.def.id === 'silverstone';
   const isSuzukaTrack = circuit.def.id === 'suzuka';
-  const pitSide: 1 | -1 = isSilverstoneTrack || isSuzukaTrack ? 1 : -1; // Silverstone & Suzuka pits: infield, driver's right
+  const pitSide: 1 | -1 = isSilverstoneTrack || isSuzukaTrack || circuit.def.id === 'redbullring' ? 1 : -1;
   const displayName = circuit.def.name.toUpperCase();
   const seaY = -0.6;
   /** Monaco only: everything on the driver's left from Portier to La Rascasse is the Mediterranean / Port Hercule */
   const inSea = (x: number, z: number): boolean => {
     if (!isMonacoTrack) return false;
     const s = circuit.samplePoint(x, z);
-    return s.lateralOffset < -hw && s.progress > 0.485 && s.progress < 0.935;
+    return s.lateralOffset < -hw && s.progress > 0.45 && s.progress < 0.895;
   };
 
   // --- 1. Main Asphalt Road Ribbon (100% Upward Winding + Specular Groove Sheen) ---
@@ -2056,7 +2057,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     : isSilverstoneTrack
       ? createSilverstoneBarrierTexture()
       : createBarrierTexture(isSuzukaTrack ? 'SUZUKA' : circuit.def.name);
-  if (isSuzukaTrack) barrierTex.flipY = false; // upright lettering: the wall's V axis runs downward
+  barrierTex.flipY = false; // upright lettering: the wall's V axis runs downward
   const barrierMat = new THREE.MeshStandardMaterial({
     map: barrierTex,
     roughness: 0.55,
@@ -2078,7 +2079,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       const dist = i === n ? circuit.totalLength : nd.dist;
       pos.push(base.x, base.y - 0.35, base.z);
       pos.push(base.x, base.y + wallHeight, base.z);
-      const u = (dist / 26) * ((isMonacoTrack || isSilverstoneTrack || isSuzukaTrack) && side === 1 ? -1 : 1); // keep lettering readable on both sides
+      const u = (dist / 26) * (side === 1 ? -1 : 1); // keep lettering readable on both sides
       uv.push(u, 1, u, 0);
 
       if (i < n && i % 5 === 0 && !nd.isTunnel) {
@@ -2135,8 +2136,8 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       group.add(blk);
     }
 
-    // Iconic Historic Old Monza Oval Banking Concrete Bridge over Serraglio Straight (~progress 0.605)!
-    const oldBridgeNd = nodes[Math.floor(0.605 * n) % n];
+    // Iconic Historic Old Monza Oval Banking Concrete Bridge over Serraglio Straight (~progress 0.546)!
+    const oldBridgeNd = nodes[Math.floor(0.546 * n) % n];
     const oldBridge = new THREE.Group();
     oldBridge.position.copy(oldBridgeNd.pos);
     oldBridge.rotation.y = Math.atan2(-oldBridgeNd.tangent.x, -oldBridgeNd.tangent.z) + 0.24;
@@ -2227,7 +2228,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
       if (isMonacoTrack) {
         // Ground only ever rises away from the streets (steep hills above town), easing down to the shore at either end
         const p = circuit.samplePoint(wx, wz).progress;
-        const inland = Math.max(0, Math.min(1, p > 0.7 ? (p - 0.935) / 0.012 : (0.485 - p) / 0.025));
+        const inland = Math.max(0, Math.min(1, p > 0.7 ? (p - 0.895) / 0.012 : (0.45 - p) / 0.025));
         y = nearestY - 1.8 + farT * inland * (Math.abs(gentleRoll) + farT * 120);
       } else {
         // Silverstone is a near-flat former airfield: only a whisper of roll beyond the circuit
@@ -2469,13 +2470,15 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   );
   redStrip.position.set(0, 8.55, 0);
 
+  const startLamps: THREE.MeshBasicMaterial[] = [];
   for (let p = -2; p <= 2; p++) {
     const pod = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.2, 0.42), pillarMat);
     pod.position.set(p * 1.48, 6.85, 0.38);
     const bulb = new THREE.Mesh(
       new THREE.CircleGeometry(0.2, 12),
-      new THREE.MeshBasicMaterial({ color: 0x16ff66 })
+      new THREE.MeshBasicMaterial({ color: 0x361012, toneMapped: false })
     );
+    startLamps.push(bulb.material);
     bulb.position.set(p * 1.48, 6.62, 0.61);
     gantry.add(pod, bulb);
   }
@@ -2540,20 +2543,21 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   });
 
   // --- 8. Pit Lane Complex, Pit Wall, FIA Flag Panels & DRS Tarmac Lines ---
-  const pitNode = nodes[isSilverstoneTrack ? 33 : 16];
+  const pitNode = nodes[isSilverstoneTrack ? 0 : circuit.def.id === 'spa' ? 3 : circuit.def.id === 'redbullring' ? 26 : 12];
   const pitBuilding = new THREE.Group();
   pitBuilding.position.copy(pitNode.pos).addScaledVector(pitNode.right, pitSide * (hw + 16));
   // Local +X always faces the track, whichever side the pits are on
-  pitBuilding.rotation.y = Math.atan2(-pitNode.tangent.x, -pitNode.tangent.z) + (pitSide === 1 ? Math.PI : 0);
+  const pitYaw = Math.atan2(-pitNode.tangent.x, -pitNode.tangent.z) + (pitSide === 1 ? Math.PI : 0);
+  pitBuilding.rotation.set(-pitSide * Math.asin(pitNode.tangent.y), pitYaw, 0, 'YXZ');
 
   const pitTex = createPitBuildingTexture();
   pitTex.repeat.set(2.5, 1);
   const pitFacadeMat = new THREE.MeshStandardMaterial({ map: pitTex, roughness: 0.5 });
   const pitSideMat = new THREE.MeshStandardMaterial({ color: 0x1d222c, roughness: 0.7 });
-  const pitBox = new THREE.Mesh(new THREE.BoxGeometry(14, 10.5, 175), [
+  const pitBox = new THREE.Mesh(new THREE.BoxGeometry(14, 13.5, 175), [
     pitFacadeMat, pitSideMat, pitSideMat, pitSideMat, pitSideMat, pitSideMat,
   ]);
-  pitBox.position.y = 5.25;
+  pitBox.position.y = 3.75; // buried footing on rolling pit straights
   const pitRoof = new THREE.Mesh(
     new THREE.BoxGeometry(18.5, 0.7, 179),
     new THREE.MeshStandardMaterial({ color: 0xe6ebf2, roughness: 0.45 })
@@ -2571,7 +2575,6 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   pitWallStripe.position.set(7.6, 1.28, 0);
   if (isSilverstoneTrack || isSuzukaTrack) {
     if (isSilverstoneTrack) pitWall.scale.z = pitWallStripe.scale.z = 1.72; // runs the full length of The Wing (section 9h)
-    if (isSuzukaTrack) pitBuilding.rotation.set(-Math.asin(pitNode.tangent.y), pitBuilding.rotation.y, 0, 'YXZ'); // follows the downhill straight
     pitBuilding.add(pitWall, pitWallStripe);
   } else {
     pitBuilding.add(pitBox, pitRoof, pitWall, pitWallStripe);
@@ -2711,7 +2714,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   for (let s = 0; s < standFracs.length; s++) {
     const sIdx = Math.floor(standFracs[s] * n) % n;
     const nd = nodes[sIdx];
-    const side: 1 | -1 = s < 3 ? 1 : s % 2 === 0 ? 1 : -1;
+    const side: 1 | -1 = s < 3 ? (pitSide === 1 ? -1 : 1) : s % 2 === 0 ? 1 : -1;
     const barrierDist = side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist;
     const standPos = nd.pos.clone().addScaledVector(nd.right, side * (barrierDist + 11));
     const check = circuit.samplePoint(standPos.x, standPos.z);
@@ -2801,7 +2804,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     const erTierMats: THREE.Matrix4[] = [];
     const erRoofMats: THREE.Matrix4[] = [];
     const erColMats: THREE.Matrix4[] = [];
-    const erStart = Math.floor(0.258 * n);
+    const erStart = Math.floor(0.125 * n);
     for (let k = 0; k < 5; k++) {
       const nd = nodes[(erStart + k * 5) % n];
       const lat = nd.rightBarrierDist + 14;
@@ -3007,7 +3010,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x0e1a28, roughness: 0.1, metalness: 0.6 }), yGlass);
 
     // --- 9f. Belle Epoque casino facing the hilltop plaza (outside of T4) ---
-    const casNd = nodes[Math.floor(0.341 * n)];
+    const casNd = nodes[Math.floor(0.28 * n)];
     const casLat = -(casNd.leftBarrierDist + 20);
     const casino = new THREE.Group();
     casino.position.copy(casNd.pos).addScaledVector(casNd.right, casLat);
@@ -3592,18 +3595,20 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const boardGeo = new THREE.BoxGeometry(1.65, 1.2, 0.14);
   const postMat = new THREE.MeshStandardMaterial({ color: 0x333840 });
 
-  for (const b of circuit.brakingBoards) {
-    const holder = new THREE.Group();
-    holder.position.copy(b.pos);
-    holder.rotation.y = Math.atan2(-b.tangent.x, -b.tangent.z);
-
-    const bMat = new THREE.MeshStandardMaterial({ map: boardTextures[b.distanceMeters], roughness: 0.45 });
-    const panel = new THREE.Mesh(boardGeo, bMat);
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.2, 0.14), postMat);
-    post.position.y = -0.82;
-    holder.add(panel, post);
-    group.add(holder);
+  // Four submissions for all countdown boards, regardless of circuit length.
+  const posts: THREE.Matrix4[] = [];
+  for (const distance of [150, 100, 50]) {
+    const boards: THREE.Matrix4[] = [];
+    for (const b of circuit.brakingBoards) {
+      if (b.distanceMeters !== distance) continue;
+      const pose = new THREE.Matrix4().makeRotationY(Math.atan2(-b.tangent.x, -b.tangent.z));
+      pose.setPosition(b.pos);
+      boards.push(pose);
+      posts.push(pose.clone().multiply(new THREE.Matrix4().makeTranslation(0, -0.82, 0)));
+    }
+    addInstanced(boardGeo, new THREE.MeshStandardMaterial({ map: boardTextures[distance], roughness: 0.45 }), boards);
   }
+  addInstanced(new THREE.BoxGeometry(0.14, 1.2, 0.14), postMat, posts);
 
   // --- 10b. Stadium Floodlight Towers around start/finish and the major corners (5 draw calls in all) ---
   const towerH = isMonacoTrack ? 19 : 27;
@@ -3692,7 +3697,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   // Dense multi-row forest belts wrapping the circuit outside barriers (leaving clear sightlines on main straight pit/grandstand side)
   for (let i = 0; i < n; i += 2) {
     const nd = nodes[i];
-    const onMainStraight = nd.progress < 0.11;
+    const onMainStraight = nd.progress < 0.09 || nd.progress > 0.965;
     for (const side of [-1, 1] as const) {
       if (onMainStraight && side === pitSide) continue; // Keep pit lane clear
       const barrierDist = side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist;
@@ -4050,7 +4055,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
 
     // 12b. Yellow FIA sausage kerbs on the inside apexes of Rettifilo, Roggia & Ascari (kept inside the apron band)
     const sausageMats: THREE.Matrix4[] = [];
-    const chicaneRanges: Array<[number, number]> = [[0.19, 0.225], [0.365, 0.405], [0.64, 0.705]];
+    const chicaneRanges: Array<[number, number]> = [[0.105, 0.132], [0.311, 0.338], [0.62, 0.672]];
     const sausageLat = hw + kw + 0.42;
     for (let i = 0; i < n; i++) {
       const nd = nodes[i];
@@ -4076,7 +4081,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     // 12c. Weathered Parco di Monza stone boundary walls behind the barriers (Curva Grande & Lesmos)
     const wallMats: THREE.Matrix4[] = [];
     const copingMats: THREE.Matrix4[] = [];
-    const wallRanges: Array<[number, number]> = [[0.215, 0.33], [0.415, 0.565]];
+    const wallRanges: Array<[number, number]> = [[0.141, 0.30], [0.35, 0.49]];
     const wallH = 5.0;
     for (const side of [-1, 1] as const) {
       for (let i = 0; i < n; i += 2) {
@@ -4109,14 +4114,23 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     const moundR = 42;
     const moundH = moundR * 0.24;
     if (clearOfTrack(bullX, bullZ, moundR + 8)) {
-      const moundBaseY = terrainHeightAt(bullX, bullZ) - 1.2;
+      const moundBaseY = groundY(bullX, bullZ) - 1.2;
       const moundTex = createGrassTexture();
       moundTex.repeat.set(10, 4);
       const mound = new THREE.Mesh(
         new THREE.SphereGeometry(moundR, 28, 10, 0, Math.PI * 2, 0, Math.PI / 2),
         new THREE.MeshStandardMaterial({ map: moundTex, color: 0x6f9464, roughness: 0.98 })
       );
-      mound.scale.set(1, 0.24, 1);
+      // Drape the rim onto the triangulated terrain so the hill never floats.
+      const vertices = mound.geometry.attributes.position;
+      for (let i = 0; i < vertices.count; i++) {
+        const x = vertices.getX(i), z = vertices.getZ(i);
+        const edge = Math.min(1, Math.hypot(x, z) / moundR) ** 4;
+        const y = vertices.getY(i) * 0.24;
+        const skirt = groundY(bullX + x, bullZ + z) - moundBaseY - 1.5;
+        vertices.setY(i, y + edge * Math.min(0, skirt));
+      }
+      mound.geometry.computeVertexNormals();
       mound.position.set(bullX, moundBaseY, bullZ);
       group.add(mound);
 
@@ -4170,9 +4184,9 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     }
 
     // 12e. Sleek white curved Voestalpine Wing roof shells beside the pit complex
-    const wingNd = nodes[16];
+    const wingNd = pitNode;
     const wing = new THREE.Group();
-    wing.position.copy(wingNd.pos).addScaledVector(wingNd.right, -(hw + 44));
+    wing.position.copy(wingNd.pos).addScaledVector(wingNd.right, pitSide * (hw + 44));
     wing.position.y = wingNd.pos.y - 1.9;
     wing.rotation.order = 'YXZ';
     wing.rotation.set(Math.asin(wingNd.tangent.y), Math.atan2(-wingNd.tangent.x, -wingNd.tangent.z), 0);
@@ -4450,5 +4464,8 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     addInstanced(hangarShell, new THREE.MeshStandardMaterial({ color: 0x8a968f, roughness: 0.7, metalness: 0.25 }), farHangars);
   }
 
-  return { group, racingLineMesh, updateDynamicRacingLine };
+  function setStartLights(count: number) {
+    startLamps.forEach((mat, i) => mat.color.setHex(i < count ? 0xff2115 : 0x361012));
+  }
+  return { group, racingLineMesh, updateDynamicRacingLine, setStartLights };
 }

@@ -41,6 +41,7 @@ Horizon-locked cockpit & T-Cam POV · 240 Hz physics · 6 real F1 circuits · ze
 
 ```bash
 npm install
+npm test          # Circuit, grid, wet launch and barrier checks
 npm run dev       # Local dev server (port 5173)
 npm run build     # Type-check & production build to dist/
 npm run preview   # Preview production build (port 4173)
@@ -51,3 +52,9 @@ npm run preview   # Preview production build (port 4173)
 ## Tech Stack
 
 `TypeScript` · `Three.js` · `Web Audio API` · `DeviceOrientation API` · `Web Gamepad API` · `Vite`
+
+## Circuit data and driving notes
+
+The six plan views are adapted from [Tomislav Bacinger’s F1 circuits](https://github.com/bacinger/f1-circuits) under the [MIT license](./CIRCUIT-LICENSE.md). The game projects the layouts into local metres and samples 960 stations per lap. Elevation, banking, racing lines, runoff and buildings are approximations. The painted timing stripe is station zero. The grid sits just behind it.
+
+Ghost and sector storage use new keys because the layouts changed. Existing career rewards are retained. Press C to cycle cameras, R for replay and T to repair. A stopped terminal wreck switches to chase view until repair or a manual camera change.

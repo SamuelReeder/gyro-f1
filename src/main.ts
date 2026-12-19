@@ -427,13 +427,32 @@ const CAMERA_LABELS: Record<ExtendedCameraMode, string> = {
 };
 
 /** Syncs cockpit visibility (center Halo / driver) and every picker to the director's current mode. */
-function onCameraModeChanged(): void {
+let preCrashCamera: ExtendedCameraMode | null = null;
+let wreckShown = false;
+function updateWreckCamera(terminal: boolean, speedKmh: number) {
+  if (!terminal) {
+    wreckShown = false;
+    if (preCrashCamera !== null) {
+      cameraDirector.setMode(preCrashCamera);
+      preCrashCamera = null;
+      onCameraModeChanged(false);
+    }
+  } else if (!wreckShown && speedKmh < 22) {
+    wreckShown = true;
+    preCrashCamera = cameraDirector.mode;
+    cameraDirector.setMode('chase');
+    onCameraModeChanged(false);
+  }
+}
+
+function onCameraModeChanged(manual = true): void {
+  if (manual) preCrashCamera = null;
   const mode = cameraDirector.mode;
   cockpit.setCameraMode(cameraDirector.getCockpitVisibilityMode());
   hudRoot.classList.toggle('cockpit-view', mode === 'cockpit');
   btnCam.title = `Camera: ${CAMERA_LABELS[mode]}`;
   setActiveButton('camMode', mode);
-  if (running) showToast(CAMERA_LABELS[mode]);
+  if (manual && running) showToast(CAMERA_LABELS[mode]);
 }
 
 function cycleCamera(): void {
@@ -969,11 +988,12 @@ const resetCar = (): void => {
 // every time a race is replayed, so the keyboard reset lives on T instead
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyT' && !e.repeat) resetCar();
+  if (e.code === 'KeyC' && !e.repeat && isDriving() && !replay.isActive()) cycleCamera();
 });
 
 // --- Bluetooth Gamepad (buttons only act while driving; sticks & triggers are blended in animate()) ---
 const whenDriving = (fn: () => void) => () => {
-  if (isDriving()) fn();
+  if (isDriving() && !replay.isActive()) fn();
 };
 gamepad.onShiftUp = whenDriving(triggerShiftUp);
 gamepad.onShiftDown = whenDriving(triggerShiftDown);
@@ -1240,6 +1260,7 @@ let startLightsHideTimeout: number | undefined;
 
 function setStartLightsLit(n: number): void {
   startLightsLit = n;
+  builtTrack.setStartLights(n);
   startLightLeds.forEach((led, i) => led.classList.toggle('on', i < n));
 }
 
@@ -1349,6 +1370,7 @@ function startSession(): void {
 function returnToPaddock(): void {
   running = false;
   startLightsActive = false;
+  setStartLightsLit(0);
   audioParked = true;
   clearToasts();
   hideSectorSplit();
@@ -1927,7 +1949,7 @@ function animate(now: number): void {
   }
 
   const ctrl = gyro.update(frameDt);
-  const pad = gamepad.update(frameDt);
+  const pad = gamepad.update(frameDt, physics.telemetry.speedKmh);
   applyLandscapeLayout(ctrl.hudBaseAngleDeg);
 
   // Compute smooth analog touch slider values
@@ -1999,7 +2021,7 @@ function animate(now: number): void {
   }
 
   const t = physics.telemetry;
-  const aiDots: AIDot[] = aiCars.update(simActive ? simDt : 0, t.x, t.z, t.speedMs);
+  const aiDots: AIDot[] = aiCars.update(simActive ? simDt : 0, t.x, t.z, t.speedMs, t.weather === 'wet', t.y);
   if (simActive) {
     updateCarInteraction();
     updateRoadRumble();
@@ -2020,7 +2042,8 @@ function animate(now: number): void {
   rain.update(t, running && !simActive ? 0 : simDt);
   builtTrack.updateDynamicRacingLine(t.trackSample.index, t.speedMs);
 
-  cameraDirector.update(t, drive.steer, ctrl.horizonRollRad, cockpit.gradePitch, frameDt);
+  updateWreckCamera(t.damage.terminalCrash, t.speedKmh);
+  cameraDirector.update(t, drive.steer, ctrl.horizonRollRad, cockpit.gradePitch, frameDt, circuit.nodes[t.trackSample.index]);
 
   // Record 30 Hz ring buffer for 15-second F1 TV Instant Replay
   if (simActive && !startLightsActive) {

@@ -154,10 +154,7 @@ export class F1Physics {
   private readonly wheelRadius = 0.36; // 18-inch Pirelli F1 tire (~720mm diameter)
   private readonly wheelInertia = 1.35; // kg*m^2
 
-  // Bodywork extents from CG for barrier contact point (nose tip, rear crash structure, half width)
-  private readonly bodyFrontExtent = 3.05; // m
-  private readonly bodyRearExtent = 2.4; // m
-  private readonly bodyHalfWidth = 1.0; // m
+
   private readonly barrierFriction = 0.55; // carbon bodywork vs barrier Coulomb friction
 
   // Aero parameters (rho * C * A / 2)
@@ -325,7 +322,7 @@ export class F1Physics {
   }
 
   public resetToNearestTrack(): void {
-    const sample = this.circuit.samplePoint(this.x, this.z, this.lastTrackIdx);
+    const sample = this.circuit.samplePoint(this.x, this.z, this.lastTrackIdx, this.y);
     this.x = sample.center.x;
     this.y = sample.center.y;
     this.z = sample.center.z;
@@ -490,8 +487,77 @@ export class F1Physics {
     return raw;
   }
 
+  /** Test surviving bodywork against the same banked, flared wall segments as TrackBuilder. */
+  private wallContact(sample: TrackSample, sinY: number, cosY: number) {
+    if (Math.abs(sample.lateralOffset) < this.circuit.halfWidth - 3.8) return null;
+    const side = sample.lateralOffset > 0 ? 1 : -1;
+    const nodes = this.circuit.nodes;
+    const d = this.telemetry.damage;
+    const nose = d.noseCone < DETACH_THRESHOLD;
+    let penetration = 0;
+    let hitR = 0, hitF = 0, nx = 0, nz = 0;
+    let sx = 0, sz = 0, tx = 0, tz = 0, length = 0;
+    const testPoint = (r: number, f: number) => {
+      const x = this.x + cosY * r - sinY * f - sx;
+      const z = this.z - sinY * r - cosY * f - sz;
+      const along = x * tx + z * tz;
+      if (along < -0.04 || along > length + 0.04) return;
+      const depth = side * (z * tx - x * tz);
+      if (depth <= penetration) return;
+      penetration = depth;
+      hitR = r;
+      hitF = f;
+      nx = side * tz;
+      nz = -side * tx;
+    };
+    for (let offset = -3; offset < 3; offset++) {
+      const i = (sample.index + offset + nodes.length) % nodes.length;
+      const a = nodes[i], b = nodes[(i + 1) % nodes.length];
+      const da = side === 1 ? a.rightBarrierDist + 0.5 : -a.leftBarrierDist - 0.5;
+      const db = side === 1 ? b.rightBarrierDist + 0.5 : -b.leftBarrierDist - 0.5;
+      sx = a.pos.x + a.right.x * da;
+      sz = a.pos.z + a.right.z * da;
+      tx = b.pos.x + b.right.x * db - sx;
+      tz = b.pos.z + b.right.z * db - sz;
+      length = Math.hypot(tx, tz);
+      if (length < 0.01) continue;
+      tx /= length;
+      tz /= length;
+      // Very tight hairpins can fold the outer runoff ribbon back on itself.
+      if (tx * a.tangent.x + tz * a.tangent.z <= 0) continue;
+      const clearance = side * ((this.x - sx) * tz - (this.z - sz) * tx);
+      if (clearance > 3.8 || clearance < -0.75) continue;
+
+      testPoint(0, nose ? 3.62 : 2.45);
+      testPoint(0, -2.05);
+      for (let sign = -1; sign <= 1; sign += 2) {
+        const left = sign === -1;
+        if (nose && (left ? d.frontWingLeft : d.frontWingRight) < DETACH_THRESHOLD)
+          testPoint(sign * 0.95, 3.48);
+        if (!(left ? d.wheelDetachedFL : d.wheelDetachedFR))
+          testPoint(sign * 0.95, 1.90);
+        if (!(left ? d.wheelDetachedRL : d.wheelDetachedRR))
+          testPoint(sign * 0.95, -1.50);
+        if (d.rearWing < DETACH_THRESHOLD) testPoint(sign * 0.52, -2.04);
+        testPoint(sign * 0.79, 0);
+      }
+    }
+    if (!penetration) {
+      // Recover a car already pushed through the boundary by another car.
+      if (!(sample.wallPenetration > 0.5)) return null;
+      nx = sample.wallPushDirX;
+      nz = sample.wallPushDirZ;
+      penetration = sample.wallPenetration - 0.5;
+    }
+    // A square nose strike and a parallel side swipe load the car symmetrically.
+    const alignment = -sinY * nx - cosY * nz;
+    if (Math.abs(alignment) > 0.998 && Math.abs(hitF) > 2) hitR = 0;
+    if (Math.abs(alignment) < 0.01) hitF = 0;
+    return { nx, nz, penetration, hitR, hitF };
+  }
+
   public step(dt: number, steerNorm: number, throttleIn: number, brakeIn: number): void {
-    const sample = this.circuit.samplePoint(this.x, this.z, this.lastTrackIdx);
+    const sample = this.circuit.samplePoint(this.x, this.z, this.lastTrackIdx, this.y);
     this.lastTrackIdx = sample.index;
 
     // Decay micro-crunch hitstop timer so severe impacts never lock up physics or rendering
@@ -592,7 +658,10 @@ export class F1Physics {
 
     // Automatic shifting (unless user recently tapped manual shift paddles)
     if (this.settings.autoShift && this.manualOverrideTimer <= 0 && this.shiftCutTimer <= 0 && this.gear >= 1) {
-      if (this.rpm > 12350 && this.gear < 8 && assistedThrottle > 0.25) {
+      // Rear wheelspin can hit the limiter while the car has barely moved.
+      // Require enough road speed to sustain the next ratio before upshifting.
+      const roadRpm = Math.abs(this.vf) / this.wheelRadius * totalRatio * 60 / (2 * Math.PI);
+      if (this.rpm > 12350 && roadRpm > 10500 && this.gear < 8 && assistedThrottle > 0.25) {
         this.gear += 1;
         this.shiftCutTimer = 0.042;
         this.shiftPop = 1.0;
@@ -613,7 +682,9 @@ export class F1Physics {
     const speedNormSteer = clamp((Math.abs(this.vf) - 22) / 68, 0, 1);
     const minHighSpeedScale = this.settings.steeringAssist ? 0.44 : 0.58;
     const speedSteerScale = 1 - speedNormSteer * (1 - minHighSpeedScale);
-    const baseSteerRad = clamp(assistedSteer, -1, 1) * this.maxRoadSteerRad * speedSteerScale;
+    // The Fairmont hairpin needs extra rack travel. Fade it out above 50 km/h.
+    const hairpinLock = this.circuit.def.id === 'monaco' ? clamp((21 - Math.abs(this.vf)) / 7, 0, 1) * 0.10 : 0;
+    const baseSteerRad = clamp(assistedSteer, -1, 1) * (this.maxRoadSteerRad + hairpinLock) * speedSteerScale;
     const ackermannBoost = 1.08;
     const steerFLBase = baseSteerRad < 0 ? baseSteerRad * ackermannBoost : baseSteerRad;
     const steerFRBase = baseSteerRad > 0 ? baseSteerRad * ackermannBoost : baseSteerRad;
@@ -989,74 +1060,41 @@ export class F1Physics {
     this.z += worldVz * dt;
 
     // Soft barrier collision at runoff edge: authentic bounce restitution, off-center yaw spin kick, no wall-sticking
-    const postSample = this.circuit.samplePoint(this.x, this.z, sample.index);
-    if (postSample.wallPenetration > 0) {
-      // Clear barrier with a small 4 cm margin so chassis never wedges or sticks inside walls
-      const pushOut = postSample.wallPenetration + 0.04;
-      this.x += postSample.wallPushDirX * pushOut;
-      this.z += postSample.wallPushDirZ * pushOut;
-
-      const nX = postSample.wallPushDirX; // barrier normal (points back toward track)
-      const nZ = postSample.wallPushDirZ;
-      const vDotWall = worldVx * nX + worldVz * nZ;
+    let postSample = this.circuit.samplePoint(this.x, this.z, sample.index, this.y);
+    const contact = this.wallContact(postSample, newSin, newCos);
+    if (contact) {
+      const { nx: nX, nz: nZ, hitF: localImpactFwd, hitR: localImpactX } = contact;
+      this.x += nX * (contact.penetration + 0.015);
+      this.z += nZ * (contact.penetration + 0.015);
+      postSample = this.circuit.samplePoint(this.x, this.z, postSample.index, this.y);
       const nF = nX * -newSin + nZ * -newCos;
       const nR = nX * newCos + nZ * -newSin;
+      const vpF = this.vf - this.yawRate * localImpactX;
+      const vpR = this.vr + this.yawRate * localImpactFwd;
+      const vpN = vpF * nF + vpR * nR;
+      if (vpN < 0) {
+        const impactSpeedMs = -vpN;
+        const restitution = clamp(0.28 - impactSpeedMs * 0.0055, 0.045, 0.28);
+        const invMass = 1 / this.mass;
+        const armN = localImpactFwd * nR - localImpactX * nF; // yaw lever (+ = clockwise)
+        const jN = (-(1 + restitution) * vpN) / (invMass + (armN * armN) / this.yawInertia);
 
-      if (vDotWall < 0) {
-        const impactSpeedMs = -vDotWall;
+        // Coulomb scrape friction along the barrier (tuned so angled glances spin cleanly off instead of sticking)
+        const tF = -nR;
+        const tR = nF;
+        const vpT = vpF * tF + vpR * tR;
+        const armT = localImpactFwd * tR - localImpactX * tF;
+        const jTStick = -(vpT + armT * armN * jN / this.yawInertia) / (invMass + (armT * armT) / this.yawInertia);
+        const effectiveBarrierFric = damage.terminalCrash ? this.barrierFriction : 0.36;
+        const jTMax = effectiveBarrierFric * jN;
+        const jT = clamp(jTStick, -jTMax, jTMax);
 
-        // Contact point = bodywork support point toward the wall: angled hits strike a corner,
-        // near-parallel swipes strike the side, square hits strike the nose/rear crash structure.
-        const dirF = -nF;
-        const dirR = -nR;
-        const localImpactFwd =
-          clamp(dirF * 4, -1, 1) * (dirF >= 0 ? this.bodyFrontExtent : this.bodyRearExtent);
-        const localImpactX = clamp(dirR * 4, -1, 1) * this.bodyHalfWidth;
+        const impF = nF * jN + tF * jT;
+        const impR = nR * jN + tR * jT;
+        this.vf += impF * invMass;
+        this.vr += impR * invMass;
 
-        // Contact point velocity (includes yaw rotation), same convention as wheel hubs
-        const vpF = this.vf - this.yawRate * localImpactX;
-        const vpR = this.vr + this.yawRate * localImpactFwd;
-        const vpN = vpF * nF + vpR * nR;
-
-        if (vpN < 0) {
-          // Rigid-body impulse at contact: crisp TecPro/Armco rebound tapering as crash structure deforms
-          const restitution = clamp(0.42 - impactSpeedMs * 0.0055, 0.16, 0.42);
-          const invMass = 1 / this.mass;
-          const armN = localImpactFwd * nR - localImpactX * nF; // yaw lever (+ = clockwise)
-          const jN = (-(1 + restitution) * vpN) / (invMass + (armN * armN) / this.yawInertia);
-
-          // Coulomb scrape friction along the barrier (tuned so angled glances spin cleanly off instead of sticking)
-          const tF = -nR;
-          const tR = nF;
-          const vpT = vpF * tF + vpR * tR;
-          const armT = localImpactFwd * tR - localImpactX * tF;
-          const jTStick = -vpT / (invMass + (armT * armT) / this.yawInertia);
-          const effectiveBarrierFric = damage.terminalCrash ? this.barrierFriction : 0.36;
-          const jTMax = effectiveBarrierFric * jN;
-          const jT = clamp(jTStick, -jTMax, jTMax);
-
-          const impF = nF * jN + tF * jT;
-          const impR = nR * jN + tR * jT;
-          this.vf += impF * invMass;
-          this.vr += impR * invMass;
-
-          // Authentic off-center angular yaw spin impulse (glancing a wall with front-left kicks/spins nose right!)
-          const rawYawImpulse = (localImpactFwd * impR - localImpactX * impF) / this.yawInertia;
-          const isGlancingCorner = Math.abs(dirF) > 0.15 && Math.abs(dirR) > 0.15;
-          const cornerSpinBoost = isGlancingCorner ? 1.38 : 1.08;
-          this.yawRate = clamp(this.yawRate + rawYawImpulse * cornerSpinBoost, -9.5, 9.5);
-        }
-
-        // Guarantee clean rebound away from the barrier so the chassis never glues to TecPro/Armco
-        const postVx = -newSin * this.vf + newCos * this.vr;
-        const postVz = -newCos * this.vf - newSin * this.vr;
-        const postDot = postVx * nX + postVz * nZ;
-        const minBounce = impactSpeedMs > 3.5 ? clamp(impactSpeedMs * 0.22, 0.9, 6.0) : 0.25;
-        if (postDot < minBounce) {
-          const addN = minBounce - postDot;
-          this.vf += addN * nF;
-          this.vr += addN * nR;
-        }
+        this.yawRate = clamp(this.yawRate + (armN * jN + armT * jT) / this.yawInertia, -9.5, 9.5);
 
         const worldImpactX = this.x + -newSin * localImpactFwd + newCos * localImpactX;
         const worldImpactZ = this.z + -newCos * localImpactFwd - newSin * localImpactX;
@@ -1075,16 +1113,7 @@ export class F1Physics {
           const jolt = impEvent.severity;
           this.pitchVisual = clamp(this.pitchVisual - Math.sign(localImpactFwd || 1) * jolt * 0.045, -0.15, 0.12);
           this.rollVisual = clamp(this.rollVisual + Math.sign(localImpactX || 1) * jolt * 0.055, -0.16, 0.16);
-          if (impEvent.detachedParts.some((p) => p.startsWith('wheel'))) {
-            // Wheel ripping off catches the barrier/upright and violently whips the chassis into a spin
-            const kickDir = localImpactX <= 0 ? 1 : -1;
-            this.yawRate = clamp(this.yawRate + kickDir * clamp(impactSpeedMs * 0.1, 1.8, 3.8), -9.5, 9.5);
-          }
         }
-      } else if (postSample.wallPenetration > 0.08) {
-        // Resting/pinned contact along a curved wall: gently separate so the car never gets trapped
-        this.vf += 0.6 * nF;
-        this.vr += 0.6 * nR;
       }
     }
 

@@ -1,3 +1,5 @@
+import { steeringLimit } from './Steering';
+
 export interface GamepadInput {
   connected: boolean;
   /** True when the player moved the stick/triggers recently */
@@ -61,7 +63,7 @@ export class GamepadController {
 
   constructor() {}
 
-  public update(dt: number): GamepadInput {
+  public update(dt: number, speedKmh = 0): GamepadInput {
     const pad = this.findPad();
     if (!pad) {
       this.padIndex = -1;
@@ -84,7 +86,10 @@ export class GamepadController {
     const x = pad.axes[AXIS_LEFT_X] ?? 0;
     const steerTarget =
       Math.sign(x) * Math.pow(applyDeadzone(Math.abs(x), STEER_DEADZONE), STEER_LINEARITY);
-    this.smoothedSteer += (steerTarget - this.smoothedSteer) * (1 - Math.exp(-STEER_RESPONSE * dt));
+    // Keep small inputs steady, but release the old lock quickly when
+    // catching a slide. Apply the speed-dependent lock after filtering.
+    const rate = steerTarget * this.smoothedSteer <= 0 ? 44 : STEER_RESPONSE;
+    this.smoothedSteer += (steerTarget - this.smoothedSteer) * (1 - Math.exp(-rate * dt));
     if (Math.abs(steerTarget - this.smoothedSteer) < 0.001) this.smoothedSteer = steerTarget;
 
     const throttle = applyDeadzone(pad.buttons[BTN_RIGHT_TRIGGER]?.value ?? 0, TRIGGER_DEADZONE);
@@ -104,7 +109,7 @@ export class GamepadController {
     return {
       connected: true,
       active: this.activeTimer > 0,
-      steer: this.smoothedSteer,
+      steer: this.smoothedSteer * steeringLimit(speedKmh),
       throttle,
       brake,
     };
