@@ -1,0 +1,52 @@
+<div align="center">
+
+# APEX 180 — F1 Gyro Sim
+
+**A browser-based 3D Formula 1 simulator where your phone becomes a real F1 steering wheel.**  
+Horizon-locked cockpit & T-Cam POV · 240 Hz physics · 6 real F1 circuits · zero app install.
+
+[![Play Live](https://img.shields.io/badge/PLAY%20LIVE-samuelreeder.github.io%2Fgyro--f1-e10600?style=for-the-badge&logo=githubpages&logoColor=white)](https://samuelreeder.github.io/gyro-f1/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Three.js](https://img.shields.io/badge/Three.js-WebGL-000000?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
+[![Vite](https://img.shields.io/badge/Vite-5-646cff?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev/)
+
+</div>
+
+---
+
+## Highlights
+
+- **Phone-as-Wheel Gyro Controls** — Hold horizontally in landscape; rotate ±45° for full ±180° F1 steering lock while the camera stays horizon-locked. Choose **Brake Tilt**, **2-Way Tilt**, **Thumb Sliders**, **Desktop Keyboard**, or **Bluetooth Gamepad** (PS5 / Xbox / MFi with dual-rumble).
+- **6 Real F1 Circuits** — **Monza** (Italy), **Red Bull Ring** (Austria), **Spa-Francorchamps** (Belgium), **Monaco** (Monte Carlo + lit Tunnel & harbor yachts), **Silverstone GP** (UK), and **Suzuka** (Japan Figure-8 with Crossover Bridge & Ferris Wheel).
+- **2026 F1 Car & Realistic Damage** — 4 selectable team liveries, glowing carbon-ceramic brake discs, animated active DRS rear-wing flap, localized crash damage (detaching wings/nose/wheels), titanium floor sparks, skidmarks, and tumbling carbon debris.
+- **Simulation Depth** — 240 Hz physics, Pirelli Soft/Medium/Hard tire thermals & wear, 2026 ERS MGU-K `+135 kW` overtake boost, Pit Wall car setup tuning (Aero, Brake Bias, Diff Lock), 5 AI rivals with slipstream tow & collisions, and Personal Best ghost car.
+- **Broadcast Immersion** — **Day / Sunset / Night** lighting, **Dry / Wet** weather with 3D rain & helmet visor droplets, 4 camera angles (`T-CAM`, `COCKPIT`, `NOSE`, `CHASE`), 15s **F1 TV Instant Replay** with slow-mo, purple/green/yellow sector splits, and synthesized V6 Hybrid + Monaco tunnel echo + rival Doppler flyby audio.
+
+---
+
+## Controls
+
+| Mode | Steer | Throttle / Brake | Shift / DRS / ERS / Replay |
+| :--- | :--- | :--- | :--- |
+| **Phone Gyro** *(default)* | Rotate phone ±45° → ±180° | Relaxed = Gas · Tilt back = Brake *(or Thumb Sliders)* | Upper-side touch paddles · Tap DRS / ERS pills |
+| **Desktop** | `A` / `D` or `←` / `→` | `W` / `S` or `↑` / `↓` | `Q` / `E` shift · `F` DRS · `X` ERS · `R` TV Replay |
+| **Gamepad** | Left Stick | `RT` / `LT` analog triggers | `LB` / `RB` paddles · Dual-rumble haptics |
+
+> **Tip for iPhone / iPad:** Open the live HTTPS link in Safari, tap **Launch Session** to allow motion sensors, and use **Share → Add to Home Screen** for edge-to-edge fullscreen.
+
+---
+
+## Local Development
+
+```bash
+npm install
+npm run dev       # Local dev server (port 5173)
+npm run build     # Type-check & production build to dist/
+npm run preview   # Preview production build (port 4173)
+```
+
+---
+
+## Tech Stack
+
+`TypeScript` · `Three.js` · `Web Audio API` · `DeviceOrientation API` · `Web Gamepad API` · `Vite`

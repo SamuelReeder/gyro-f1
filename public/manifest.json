@@ -1,7 +1,7 @@
 {
   "name": "APEX 180 — F1 Gyro Sim",
   "short_name": "APEX 180",
-  "start_url": "/",
+  "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#08090d",
