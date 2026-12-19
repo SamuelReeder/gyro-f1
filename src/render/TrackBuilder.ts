@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Circuit, RunoffType, TrackId } from '../sim/Circuit';
+import { GRID_LINE_NODE, GRID_NOSE_M, gridSlotDistance, gridSlotLateral } from '../sim/AICars';
 
 export interface BuiltTrackScene {
   group: THREE.Group;
@@ -8,73 +9,532 @@ export interface BuiltTrackScene {
   updateDynamicRacingLine: (carNodeIdx: number, carSpeedMs: number) => void;
 }
 
-function createAsphaltTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const w = 1024;
-  const h = 1024;
+// -----------------------------------------------------------------------------
+// PBR tarmac
+// -----------------------------------------------------------------------------
+
+const ASPHALT_SIZE = 1024; // texture covers one road width x 16 m, so ~15 mm per texel
+
+/** Smooth value noise, periodic in both axes so the road texture tiles along the lap. */
+function tileNoise(cellsX: number, cellsY: number, rand: () => number): Float32Array {
+  const S = ASPHALT_SIZE;
+  const grid = Float32Array.from({ length: cellsX * cellsY }, () => rand());
+  const out = new Float32Array(S * S);
+  const smooth = (t: number): number => t * t * (3 - 2 * t);
+  for (let y = 0; y < S; y++) {
+    const gy = (y / S) * cellsY;
+    const y0 = Math.floor(gy);
+    const ty = smooth(gy - y0);
+    const r0 = y0 * cellsX;
+    const r1 = ((y0 + 1) % cellsY) * cellsX;
+    for (let x = 0; x < S; x++) {
+      const gx = (x / S) * cellsX;
+      const x0 = Math.floor(gx);
+      const x1 = (x0 + 1) % cellsX;
+      const tx = smooth(gx - x0);
+      const a = grid[r0 + x0] + (grid[r0 + x1] - grid[r0 + x0]) * tx;
+      const b = grid[r1 + x0] + (grid[r1 + x1] - grid[r1 + x0]) * tx;
+      out[y * S + x] = a + (b - a) * ty;
+    }
+  }
+  return out;
+}
+
+interface AsphaltCanvases {
+  albedo: HTMLCanvasElement;
+  normal: HTMLCanvasElement;
+  /** G = roughness (what three.js reads), R = large-scale patchiness sampled separately by the road shader */
+  surface: HTMLCanvasElement;
+}
+
+let asphaltCache: AsphaltCanvases | null = null;
+
+/** Paints the aggregate once as a height field, then derives albedo, normal and roughness from it so they line up. */
+function getAsphaltCanvases(): AsphaltCanvases {
+  if (asphaltCache) return asphaltCache;
+  const S = ASPHALT_SIZE;
+  let seed = 0x2026;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Stone chips bedded in bitumen: many small chips, each with its own tone and height
+  const height = new Float32Array(S * S);
+  const tone = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) height[i] = rand() * 0.22;
+  for (let k = 0; k < 150000; k++) {
+    const cx = Math.floor(rand() * S);
+    const cy = Math.floor(rand() * S);
+    const r = 0.7 + rand() * rand() * 1.0;
+    const h = 0.4 + rand() * 0.6;
+    const t = (rand() - 0.46) * (rand() < 0.05 ? 1.9 : 1); // the odd pale granite chip
+    const R = Math.ceil(r);
+    for (let dy = -R; dy <= R; dy++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const d = Math.sqrt(dx * dx + dy * dy) / r;
+        const x = cx + dx;
+        if (d >= 1 || x < 0 || x >= S) continue;
+        const i = ((cy + dy + S) % S) * S + x;
+        const dome = h * (1 - d * d * 0.6);
+        if (dome > height[i]) {
+          height[i] = dome;
+          tone[i] = t;
+        }
+      }
+    }
+  }
+
+  const blotch = tileNoise(9, 10, rand);
+  const wear = tileNoise(96, 110, rand);
+  const patches = tileNoise(14, 14, rand);
+  const patches2 = tileNoise(37, 37, rand);
+
+  // Fine cracks wandering along the road, and the paver's sealed longitudinal joint
+  const crack = new Float32Array(S * S);
+  for (let c = 0; c < 9; c++) {
+    let x = c === 0 ? S * 0.5 : S * (0.1 + rand() * 0.8);
+    let y = rand() * S;
+    const len = c === 0 ? S : 90 + rand() * 260;
+    for (let s = 0; s < len; s++) {
+      x += c === 0 ? (rand() - 0.5) * 0.5 + (S * 0.5 - x) * 0.05 : (rand() - 0.5) * 2.2;
+      y += 1;
+      const i = (Math.floor(y) % S) * S + Math.max(1, Math.min(S - 2, Math.round(x)));
+      crack[i] = Math.max(crack[i], c === 0 ? 0.5 : 0.8);
+    }
+  }
+
+  const make = (): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData } => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = S;
+    const ctx = canvas.getContext('2d')!;
+    return { canvas, ctx, img: ctx.createImageData(S, S) };
+  };
+  const albedo = make();
+  const normal = make();
+  const surface = make();
+
+  // White boundary line (u measured from either road edge, in texels), weathered by tyres and grit
+  const LINE_IN = 20;
+  const LINE_OUT = 44;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = y * S + x;
+      const edge = Math.min(x, S - 1 - x);
+      let v = 59 + tone[i] * 27 + (height[i] - 0.5) * 16 + (blotch[i] - 0.5) * 9 - crack[i] * 26;
+      let rough = 0.9 + (0.5 - height[i]) * 0.12;
+      let r = v;
+      let g = v * 0.998;
+      let b = v * 1.004;
+      if (edge >= LINE_IN && edge < LINE_OUT) {
+        const border = Math.min(edge - LINE_IN, LINE_OUT - 1 - edge);
+        const worn = wear[i] * 0.75 + patches2[i] * 0.45 + height[i] * 0.2 - Math.min(border, 3) * 0.06;
+        const cover = Math.max(0, Math.min(1, (0.98 - worn) * 6)) * 0.94;
+        v = 222 + (height[i] - 0.5) * 16 - blotch[i] * 16;
+        r += (v - r) * cover;
+        g += (v * 0.995 - g) * cover;
+        b += (v * 0.965 - b) * cover;
+        rough += (0.62 - rough) * cover;
+        height[i] = height[i] * (1 - cover * 0.55) + cover * 0.5; // paint fills the texture
+      }
+      height[i] -= crack[i] * 0.6;
+      const o = i * 4;
+      albedo.img.data[o] = r;
+      albedo.img.data[o + 1] = g;
+      albedo.img.data[o + 2] = b;
+      albedo.img.data[o + 3] = 255;
+      surface.img.data[o] = (patches[i] * 0.65 + patches2[i] * 0.35) * 255;
+      surface.img.data[o + 1] = rough * 255;
+      surface.img.data[o + 2] = 0;
+      surface.img.data[o + 3] = 255;
+    }
+  }
+  for (let y = 0; y < S; y++) {
+    const up = ((y - 1 + S) % S) * S; // canvas rows run opposite to V
+    const down = ((y + 1) % S) * S;
+    for (let x = 0; x < S; x++) {
+      const nx = height[y * S + Math.max(0, x - 1)] - height[y * S + Math.min(S - 1, x + 1)];
+      const ny = height[down + x] - height[up + x];
+      const inv = 127.5 / Math.sqrt(nx * nx + ny * ny + 1);
+      const o = (y * S + x) * 4;
+      normal.img.data[o] = 127.5 + nx * inv;
+      normal.img.data[o + 1] = 127.5 + ny * inv;
+      normal.img.data[o + 2] = 127.5 + inv;
+      normal.img.data[o + 3] = 255;
+    }
+  }
+  for (const t of [albedo, normal, surface]) t.ctx.putImageData(t.img, 0, 0);
+  asphaltCache = { albedo: albedo.canvas, normal: normal.canvas, surface: surface.canvas };
+  return asphaltCache;
+}
+
+/**
+ * Road ribbon material: aggregate albedo + normal + roughness maps, with the rubbered-in groove drawn in the shader so it
+ * follows the real racing line. The geometry supplies `aLane` = (lateral position, racing-line offset) in metres.
+ * main.ts re-tunes roughness / metalness / colour on this material in the wet; everything here multiplies on top.
+ */
+function createRoadMaterial(): THREE.MeshStandardMaterial {
+  const src = getAsphaltCanvases();
+  const wrap = (canvas: HTMLCanvasElement): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 8;
+    return tex;
+  };
+  const map = wrap(src.albedo);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const surface = wrap(src.surface);
+  surface.wrapS = THREE.RepeatWrapping; // also sampled at a large scale, past u = 1
+  const mat = new THREE.MeshStandardMaterial({
+    map,
+    normalMap: wrap(src.normal),
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: surface,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aLane;\nvarying vec2 vLane;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLane = aLane;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vLane;')
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+        float laneOffset = vLane.x - vLane.y;
+        float patchiness = texture2D( roughnessMap, vRoughnessMapUv * vec2( 0.31, 0.037 ) ).r;
+        float tyreTracks = exp( - pow( ( abs( laneOffset ) - 0.8 ) / 0.5, 2.0 ) );
+        float rubber = ( 0.55 * exp( - pow( laneOffset / 1.9, 2.0 ) ) + 0.5 * tyreTracks ) * ( 0.7 + 0.5 * patchiness );
+        diffuseColor.rgb *= ( 0.8 + 0.4 * patchiness ) * ( 1.0 - 0.5 * min( rubber, 1.0 ) );`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `#include <roughnessmap_fragment>
+        // Laid rubber polishes the line; patchy binder breaks the sheen up so wet highlights shimmer
+        roughnessFactor = clamp( roughnessFactor * ( 0.78 + 0.44 * patchiness ) * ( 1.0 - 0.2 * min( rubber, 1.0 ) ), 0.05, 1.0 );`
+      );
+  };
+  return mat;
+}
+
+/** Tyre-mark strip: streaky rubber, opaque in the middle and feathered at the edges (U across, V along) */
+function createSkidTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = 64;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#22252c';
-  ctx.fillRect(0, 0, w, h);
-
-  const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (Math.random() - 0.5) * 32;
-    d[i] = Math.max(0, Math.min(255, d[i] + n));
-    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
-    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+  const img = ctx.createImageData(64, 256);
+  const column = Array.from({ length: 64 }, () => 0.5 + Math.random() * 0.5);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 64; x++) {
+      const edge = Math.min(1, Math.min(x, 63 - x) / 12);
+      const o = (y * 64 + x) * 4;
+      img.data[o] = img.data[o + 1] = img.data[o + 2] = 255;
+      img.data[o + 3] = 255 * edge * column[x] * (0.72 + Math.random() * 0.28);
+    }
   }
   ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
 
-  // Dual rubbered-in F1 slick tire tracks
-  const groove = ctx.createLinearGradient(0, 0, w, 0);
-  groove.addColorStop(0.0, 'rgba(0,0,0,0)');
-  groove.addColorStop(0.24, 'rgba(8,10,14,0.34)');
-  groove.addColorStop(0.42, 'rgba(255,255,255,0.03)');
-  groove.addColorStop(0.58, 'rgba(255,255,255,0.03)');
-  groove.addColorStop(0.76, 'rgba(8,10,14,0.34)');
-  groove.addColorStop(1.0, 'rgba(0,0,0,0)');
-  ctx.fillStyle = groove;
-  ctx.fillRect(0, 0, w, h);
+// -----------------------------------------------------------------------------
+// Trackside lighting
+// -----------------------------------------------------------------------------
 
-  ctx.fillStyle = 'rgba(255,255,255,0.035)';
-  for (let y = 128; y < h; y += 256) {
-    ctx.fillRect(42, y, w - 84, 3);
+/** FIA light-panel face: a dot matrix of LEDs with a soft glow between them (white; tinted by the material) */
+function createLedMatrixTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#4c4c4c';
+  ctx.fillRect(0, 0, 256, 192);
+  ctx.fillStyle = '#ffffff';
+  for (let y = 8; y < 192; y += 16) {
+    for (let x = 8; x < 256; x += 16) {
+      ctx.beginPath();
+      ctx.arc(x, y, 5.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Floodlight bank: 4 x 3 round lamps in dark reflectors */
+function createLampBankTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#14161a';
+  ctx.fillRect(0, 0, 256, 192);
+  for (let y = 0; y < 3; y++) {
+    for (let x = 0; x < 4; x++) {
+      const cx = 32 + x * 64;
+      const cy = 32 + y * 64;
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 28);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.6, '#eef4ff');
+      g.addColorStop(1, '#59616e');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 28, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createHaloTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.15, 'rgba(255,255,255,0.5)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.12)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
+}
+
+/** Additive light shaft that fades out along its length and toward its silhouette, so the cone never shows an edge */
+function createBeamMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uStrength: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying float vFade;
+      varying vec3 vN;
+      varying vec3 vView;
+      void main() {
+        vFade = uv.y;
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uStrength;
+      varying float vFade;
+      varying vec3 vN;
+      varying vec3 vView;
+      void main() {
+        float facing = abs(dot(normalize(vN), normalize(vView)));
+        gl_FragColor = vec4(vec3(0.86, 0.93, 1.0), uStrength * vFade * vFade * facing * facing);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    forceSinglePass: true, // additive: draw order is irrelevant
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+// -----------------------------------------------------------------------------
+// Distant horizon
+// -----------------------------------------------------------------------------
+
+const SKYLINE_RADIUS = 1850;
+/** Share of the camera's movement the horizon follows: it reads as several km away and stays inside the far plane */
+const SKYLINE_FOLLOW = 0.62;
+
+interface SkylineLayer {
+  radius: number;
+  /** Horizontal run from foot to ridge (m): small = cliff, large = rolling hill */
+  depth: number;
+  low: number;
+  high: number;
+  /** Vertex colours at the foot, the ridge and above `snowLine` */
+  foot: number;
+  ridge: number;
+  snowLine?: number;
+  /** Ridge height (m) by compass bearing */
+  profile: (bearing: number) => number;
+}
+
+/** Periodic ridge noise in 0..1; higher `sharp` gives jagged alpine peaks, 0 gives rounded hills. */
+function ridgeNoise(bearing: number, baseFreq: number, octaves: number, sharp: number, seed: number): number {
+  let sum = 0;
+  let norm = 0;
+  let amp = 1;
+  let freq = baseFreq;
+  for (let o = 0; o < octaves; o++) {
+    const phase = Math.sin(seed * 12.9898 + o * 78.233) * 43758.5453;
+    const s = Math.sin(bearing * freq + phase);
+    sum += amp * (sharp * (1 - Math.abs(s)) + (1 - sharp) * (0.5 + 0.5 * s));
+    norm += amp;
+    amp *= 0.52;
+    freq = freq * 2 + 1;
+  }
+  return sum / norm;
+}
+
+function skylineLayers(trackId: TrackId): SkylineLayer[] {
+  const R = SKYLINE_RADIUS;
+  const lift = (lo: number, hi: number, f: number, oct: number, sharp: number, seed: number) => (b: number): number =>
+    lo + (hi - lo) * ridgeNoise(b, f, oct, sharp, seed);
+  const bump = (b: number, centre: number, width: number): number => {
+    const d = Math.atan2(Math.sin(b - centre), Math.cos(b - centre)) / width;
+    return Math.exp(-d * d);
+  };
+  switch (trackId) {
+    case 'monza': {
+      // Snow-capped Alps filling the north (the main straight runs toward them); low Brianza hills elsewhere
+      const north = -Math.PI / 2;
+      const alps = lift(170, 520, 7, 5, 0.8, 3);
+      return [
+        { radius: R, depth: 620, low: -60, high: 420, foot: 0x68808f, ridge: 0x8b99ac, snowLine: 215, profile: (b) => 60 + alps(b) * (0.1 + 0.9 * bump(b, north, 1.15)) },
+        { radius: R - 130, depth: 300, low: -60, high: 200, foot: 0x3e5a3c, ridge: 0x4e6b50, profile: lift(50, 165, 6, 4, 0.2, 9) },
+      ];
+    }
+    case 'redbullring':
+      return [
+        { radius: R, depth: 620, low: -60, high: 500, foot: 0x3f5c48, ridge: 0x868d8c, snowLine: 365, profile: lift(220, 530, 7, 5, 0.65, 5) },
+        { radius: R - 160, depth: 420, low: -60, high: 360, foot: 0x2f5233, ridge: 0x44683f, profile: lift(170, 360, 7, 4, 0.3, 11) },
+      ];
+    case 'spa':
+      return [
+        { radius: R, depth: 380, low: -70, high: 320, foot: 0x385546, ridge: 0x4d6c5c, profile: lift(190, 330, 5, 3, 0.05, 2) },
+        { radius: R - 110, depth: 320, low: -70, high: 250, foot: 0x2a4a33, ridge: 0x3a5c41, profile: lift(130, 250, 7, 4, 0.1, 8) },
+        { radius: R - 230, depth: 260, low: -70, high: 190, foot: 0x1f3d27, ridge: 0x2d4f31, profile: lift(80, 185, 9, 5, 0.2, 14) },
+      ];
+    case 'monaco':
+      return [
+        { radius: R, depth: 240, low: -40, high: 620, foot: 0x7b806c, ridge: 0xb9b09b, profile: lift(330, 640, 4, 5, 0.6, 6) },
+        { radius: R - 150, depth: 150, low: -40, high: 380, foot: 0x66704e, ridge: 0xa89f86, profile: lift(160, 380, 6, 5, 0.5, 13) },
+      ];
+    case 'silverstone': {
+      // Flat Northamptonshire: a hazy rise, then a ragged continuous treeline
+      const rise = lift(44, 78, 4, 3, 0, 4);
+      return [
+        { radius: R, depth: 300, low: -40, high: 90, foot: 0x5f7a58, ridge: 0x6c8868, profile: rise },
+        { radius: R - 120, depth: 26, low: -40, high: 62, foot: 0x274527, ridge: 0x3d6035, profile: (b) => 34 + 26 * ridgeNoise(b, 41, 4, 0.1, 7) * (0.55 + 0.45 * Math.sin(b * 7 + 1)) },
+      ];
+    }
+    case 'suzuka':
+      return [
+        { radius: R, depth: 400, low: -60, high: 330, foot: 0x3f5f50, ridge: 0x5a7a68, profile: lift(120, 320, 6, 4, 0.35, 10) },
+        { radius: R - 150, depth: 320, low: -60, high: 190, foot: 0x2c4d33, ridge: 0x416442, profile: lift(70, 185, 8, 4, 0.2, 17) },
+      ];
+  }
+}
+
+/**
+ * One merged low-poly horizon mesh per circuit (a single draw call), drifting with the camera so ridges show the slow
+ * parallax of real distance. `seaSide` marks bearings left open to the water.
+ */
+function buildSkyline(trackId: TrackId, cx: number, cz: number, baseY: number, seaSide: (bearing: number) => boolean): THREE.Mesh {
+  const SEGS = 320;
+  const ROWS = 6;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const foot = new THREE.Color();
+  const ridge = new THREE.Color();
+  const c = new THREE.Color();
+  const snow = new THREE.Color(0xf3f6fb);
+  const hash = (a: number, b: number): number => {
+    const h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  // Land fades in over a few degrees either side of the open sea
+  const land = Array.from({ length: SEGS }, (_, i) => (seaSide((i / SEGS) * Math.PI * 2) ? 0 : 1));
+  const landAt = (i: number): number => {
+    let sum = 0;
+    for (let k = -4; k <= 4; k++) sum += land[(i + k + SEGS) % SEGS];
+    return land[i] * (sum / 9) ** 2;
+  };
+
+  skylineLayers(trackId).forEach((layer, li) => {
+    const start = pos.length / 3;
+    foot.set(layer.foot);
+    ridge.set(layer.ridge);
+    for (let i = 0; i < SEGS; i++) {
+      const bearing = (i / SEGS) * Math.PI * 2;
+      const top = layer.low + (layer.profile(bearing) - layer.low) * landAt(i);
+      for (let r = 0; r <= ROWS; r++) {
+        const t = r / ROWS;
+        const inner = r > 0 && r < ROWS ? 1 : 0;
+        const jr = (hash(i + li * 997, r) - 0.5) * layer.depth * 0.34 * inner; // spurs and gullies
+        const jy = (hash(i + li * 613, r + 31) - 0.5) * (top - layer.low) * 0.16 * inner;
+        const rad = layer.radius - layer.depth * (1 - t) + jr;
+        const y = layer.low + (top - layer.low) * t ** 1.25 + jy;
+        pos.push(Math.cos(bearing) * rad, y, Math.sin(bearing) * rad);
+        c.copy(foot).lerp(ridge, Math.min(1, Math.max(0, (y - layer.low) / (layer.high - layer.low)))); // by altitude
+        c.multiplyScalar(0.9 + 0.2 * hash(i, r + li * 17));
+        if (layer.snowLine !== undefined) {
+          c.lerp(snow, THREE.MathUtils.smoothstep(y + (hash(i, r * 3) - 0.5) * 110, layer.snowLine, layer.snowLine + 70));
+        }
+        col.push(c.r, c.g, c.b);
+      }
+    }
+    for (let i = 0; i < SEGS; i++) {
+      if (land[i] === 0 && land[(i + 1) % SEGS] === 0) continue;
+      for (let r = 0; r < ROWS; r++) {
+        const a = start + i * (ROWS + 1) + r;
+        const b = start + ((i + 1) % SEGS) * (ROWS + 1) + r;
+        idx.push(a, b, a + 1, b, b + 1, a + 1); // front faces look inward
+      }
+    }
+  });
+
+  if (trackId === 'suzuka') {
+    // Mt. Fuji: a lone concave cone with a ragged snow cap, hazy blue beyond the hills ahead of the main straight
+    const bearing = -Math.PI / 2 - 0.68;
+    const fx = Math.cos(bearing) * 2150;
+    const fz = Math.sin(bearing) * 2150;
+    const start = pos.length / 3;
+    const around = 40;
+    const up = 10;
+    const slope = new THREE.Color(0x6f86a8);
+    for (let r = 0; r <= up; r++) {
+      const t = r / up;
+      const rad = 36 + 620 * (1 - t) ** 1.75; // concave, so only the foot dips behind the nearer hills
+      for (let i = 0; i < around; i++) {
+        const a = (i / around) * Math.PI * 2;
+        const y = -40 + 600 * t + (r === up ? (hash(i, 5) - 0.5) * 14 : 0);
+        pos.push(fx + Math.cos(a) * rad, y, fz + Math.sin(a) * rad);
+        c.copy(slope).lerp(snow, THREE.MathUtils.smoothstep(t + (hash(i, 77) - 0.5) * 0.2, 0.6, 0.7));
+        col.push(c.r, c.g, c.b);
+      }
+    }
+    for (let r = 0; r < up; r++) {
+      for (let i = 0; i < around; i++) {
+        const a = start + r * around + i;
+        const b = start + r * around + ((i + 1) % around);
+        idx.push(a, a + around, b, b, a + around, b + around);
+      }
+    }
   }
 
-  // Crisp FIA white track-limit lines
-  ctx.fillStyle = '#f4f7fc';
-  ctx.fillRect(20, 0, 24, h);
-  ctx.fillRect(w - 44, 0, 24, h);
-
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = THREE.ClampToEdgeWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 8;
-  map.colorSpace = THREE.SRGBColorSpace;
-
-  const rCanvas = document.createElement('canvas');
-  rCanvas.width = 256;
-  rCanvas.height = 256;
-  const rCtx = rCanvas.getContext('2d')!;
-  rCtx.fillStyle = '#c8c8c8';
-  rCtx.fillRect(0, 0, 256, 256);
-  const rGrad = rCtx.createLinearGradient(0, 0, 256, 0);
-  rGrad.addColorStop(0.0, 'rgba(120,120,120,0)');
-  rGrad.addColorStop(0.25, 'rgba(90,90,90,0.85)');
-  rGrad.addColorStop(0.5, 'rgba(180,180,180,0.15)');
-  rGrad.addColorStop(0.75, 'rgba(90,90,90,0.85)');
-  rGrad.addColorStop(1.0, 'rgba(120,120,120,0)');
-  rCtx.fillStyle = rGrad;
-  rCtx.fillRect(0, 0, 256, 256);
-  const roughnessMap = new THREE.CanvasTexture(rCanvas);
-  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-
-  return { map, roughnessMap };
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'horizon-skyline';
+  mesh.frustumCulled = false;
+  mesh.position.set(cx, baseY, cz);
+  // three.js derives modelViewMatrix right after this hook, so the follow takes effect the same frame
+  mesh.onBeforeRender = (_renderer, scene, camera) => {
+    mat.color.setScalar(1 - 0.8 * Number(scene.userData.floodlightLevel ?? 0) ** 2); // stadium lights don't reach the hills
+    const e = camera.matrixWorld.elements;
+    mesh.matrixWorld.makeTranslation(cx + (e[12] - cx) * SKYLINE_FOLLOW, baseY, cz + (e[14] - cz) * SKYLINE_FOLLOW);
+  };
+  return mesh;
 }
 
 function createRunoffAsphaltTexture(trackId: TrackId): THREE.CanvasTexture {
@@ -84,7 +544,7 @@ function createRunoffAsphaltTexture(trackId: TrackId): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   // Lighter weathered paved escape-road tarmac (visually distinct from the main racing line tarmac!)
-  ctx.fillStyle = '#363b44';
+  ctx.fillStyle = '#4a4b4d';
   ctx.fillRect(0, 0, 512, 512);
 
   const img = ctx.getImageData(0, 0, 512, 512);
@@ -201,7 +661,7 @@ function createApronTexture(trackId: TrackId): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#333942';
+  ctx.fillStyle = '#434447';
   ctx.fillRect(0, 0, 128, 256);
 
   ctx.fillStyle = trackId === 'monza' || trackId === 'silverstone' || trackId === 'suzuka' ? '#1c6d3b' : trackId === 'monaco' ? '#8d8a82' : '#b81c22';
@@ -964,6 +1424,40 @@ function createTricoloreTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Distant tower block facade plus a matching emissive map of randomly lit windows */
+function createTowerWindowTextures(): { facade: THREE.CanvasTexture; lit: THREE.CanvasTexture } {
+  const make = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    return [canvas, canvas.getContext('2d')!];
+  };
+  const [facade, fc] = make();
+  const [lit, lc] = make();
+  fc.fillStyle = '#ffffff';
+  fc.fillRect(0, 0, 128, 256);
+  lc.fillStyle = '#000000';
+  lc.fillRect(0, 0, 128, 256);
+  for (let row = 0; row < 16; row++) {
+    fc.fillStyle = 'rgba(0, 0, 0, 0.22)'; // balcony shadow
+    fc.fillRect(0, row * 16 + 13, 128, 3);
+    for (let c = 0; c < 8; c++) {
+      fc.fillStyle = '#4a5a6b';
+      fc.fillRect(c * 16 + 4, row * 16 + 4, 8, 8);
+      const h = Math.abs(Math.sin(row * 12.9 + c * 78.2) * 43758.5) % 1;
+      if (h < 0.5) continue;
+      lc.fillStyle = h > 0.92 ? '#cfe2ff' : h > 0.7 ? '#ffd48a' : '#b98748';
+      lc.fillRect(c * 16 + 4, row * 16 + 4, 8, 8);
+    }
+  }
+  const tex = (canvas: HTMLCanvasElement): THREE.CanvasTexture => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  return { facade: tex(facade), lit: tex(lit) };
+}
+
 /** Creates an organic irregular leafy foliage cluster (zero sharp cones or smooth plastic spheres!) */
 function createOrganicLeafClusterGeometry(radius: number, seed: number): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(radius, 1);
@@ -1081,6 +1575,8 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   const roadPos: number[] = [];
   const roadNorm: number[] = [];
   const roadUv: number[] = [];
+  const roadLane: number[] = []; // (lateral position, racing-line offset) for the rubbered-in groove
+  const roadTiles = Math.round(circuit.totalLength / 16); // whole tiles, so the texture closes seamlessly at the line
   const roadIdx: number[] = [];
 
   for (let i = 0; i <= n; i++) {
@@ -1095,8 +1591,9 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     roadNorm.push(nd.normal.x, nd.normal.y, nd.normal.z);
     roadNorm.push(nd.normal.x, nd.normal.y, nd.normal.z);
 
-    const v = vDist / 16;
+    const v = (vDist / circuit.totalLength) * roadTiles;
     roadUv.push(0, v, 1, v);
+    roadLane.push(-hw, nd.racingLineOffset, hw, nd.racingLineOffset);
 
     if (i < n) {
       const a = i * 2;
@@ -1108,19 +1605,101 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
   roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(roadNorm, 3));
   roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUv, 2));
+  roadGeo.setAttribute('aLane', new THREE.Float32BufferAttribute(roadLane, 2));
   roadGeo.setIndex(roadIdx);
 
-  const asphaltTex = createAsphaltTextures();
-  const roadMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex.map,
-    roughnessMap: asphaltTex.roughnessMap,
-    roughness: 0.72,
-    metalness: 0.08,
-  });
-  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+  const roadMesh = new THREE.Mesh(roadGeo, createRoadMaterial());
   roadMesh.receiveShadow = true;
   roadMesh.renderOrder = 2;
   group.add(roadMesh);
+  // Animated trackside lighting. The road is drawn every frame, so its render hook drives them all:
+  // `level` is how far the floodlights are on (published by AtmosphereManager), `time` in seconds.
+  const lightUpdaters: Array<(level: number, time: number) => void> = [];
+  roadMesh.onBeforeRender = (_renderer, scene) => {
+    const level = Number(scene.userData.floodlightLevel ?? 0);
+    const time = performance.now() * 0.001;
+    for (const update of lightUpdaters) update(level, time);
+  };
+
+  // --- 1b. Heavy-Braking Rubber: skid marks laid along the racing line into every real braking zone (one mesh) ---
+  interface BrakeZone { start: number; end: number; apex: number; speedDrop: number }
+  const brakeZones: BrakeZone[] = [];
+  for (let i = 0; i < n; i++) {
+    if (nodes[i].brakeZoneIntensity < 0.35) continue;
+    const prev = brakeZones[brakeZones.length - 1];
+    if (prev && i - prev.end <= 4) prev.end = i;
+    else brakeZones.push({ start: i, end: i, apex: i, speedDrop: 0 });
+  }
+  for (const z of brakeZones) {
+    for (let i = z.start; i <= z.end + 8; i++) {
+      if (nodes[i % n].idealSpeedMs < nodes[z.apex].idealSpeedMs) z.apex = i % n;
+    }
+    z.speedDrop = nodes[z.start].idealSpeedMs - nodes[z.apex].idealSpeedMs;
+  }
+  const skidPos: number[] = [];
+  const skidUv: number[] = [];
+  const skidCol: number[] = [];
+  const skidIdx: number[] = [];
+  const jitter = (a: number, b: number): number => {
+    const h = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  brakeZones.forEach((z, zi) => {
+    if (z.speedDrop < 9) return; // a lift, not a stop
+    const strength = Math.min(1, 0.45 + z.speedDrop / 70);
+    const span = z.end - z.start + 4;
+    // [offset from racing line, width, alpha]: one broad stained lane, then individual cars' tyre pairs
+    const strips: Array<[number, number, number]> = [[0, 3.1, 0.2]];
+    for (let k = 0; k < 4; k++) {
+      const line = (jitter(zi, k) - 0.5) * 3.2;
+      for (const wheel of [-0.79, 0.79]) strips.push([line + wheel, k % 2 === 0 ? 0.34 : 0.26, 0.24 + 0.46 * jitter(zi, k + 9)]);
+    }
+    strips.forEach(([offset, width, alpha], si) => {
+      const pair = Math.floor((si + 1) / 2);
+      const from = z.start - 4 + Math.floor(jitter(zi * 7 + pair, 3) * span * 0.6);
+      const to = z.end + 2 - Math.floor(jitter(zi * 5 + pair, 4) * span * 0.25);
+      if (to - from < 4) return;
+      const base = skidPos.length / 3;
+      for (let i = from; i <= to; i++) {
+        const nd = nodes[(i + n) % n];
+        const t = (i - from) / (to - from);
+        const lat = Math.max(-hw + 0.8, Math.min(hw - 0.8, nd.racingLineOffset + offset));
+        const a = alpha * strength * Math.min(1, t * 3.2) * Math.min(1, (1 - t) * 4);
+        for (const edge of [-0.5, 0.5]) {
+          const p = nd.pos.clone().addScaledVector(nd.right, lat + edge * width);
+          skidPos.push(p.x, p.y + 0.018, p.z);
+          skidUv.push(edge + 0.5, ((i - from) * circuit.totalLength) / n / 9 + jitter(zi, si));
+          skidCol.push(0.012, 0.012, 0.014, a);
+        }
+        if (i < to) {
+          const v = base + (i - from) * 2;
+          pushUpwardQuad(skidIdx, v, v + 1, v + 2, v + 3);
+        }
+      }
+    });
+  });
+  if (skidIdx.length > 0) {
+    const skidGeo = new THREE.BufferGeometry();
+    skidGeo.setAttribute('position', new THREE.Float32BufferAttribute(skidPos, 3));
+    skidGeo.setAttribute('uv', new THREE.Float32BufferAttribute(skidUv, 2));
+    skidGeo.setAttribute('color', new THREE.Float32BufferAttribute(skidCol, 4));
+    skidGeo.setIndex(skidIdx);
+    const skidMesh = new THREE.Mesh(
+      skidGeo,
+      new THREE.MeshBasicMaterial({
+        map: createSkidTexture(),
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    skidMesh.name = 'braking-rubber';
+    skidMesh.renderOrder = 2.5;
+    group.add(skidMesh);
+  }
 
   // --- 2. Truly Dynamic Speed-Reactive F1 25 Racing Line ---
   const rlPos: number[] = [];
@@ -1820,12 +2399,19 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     }
   }
   // --- 7. Start/Finish Line, Grid Boxes, Start Gantry & DRS Lines ---
-  const startIdx = 22;
+  const startIdx = GRID_LINE_NODE;
   const startNode = nodes[startIdx];
+  /** Rotation laying a +Z-facing plane on the road at `nd`, following its gradient and camber, with +Y down the track */
+  const onRoad = (nd: (typeof nodes)[number]): THREE.Matrix4 => {
+    const up = new THREE.Vector3().crossVectors(nd.right, nd.tangent).normalize();
+    return new THREE.Matrix4().makeBasis(nd.right, nd.tangent, up);
+  };
+  const startLineTex = createStartLineTexture();
+  startLineTex.anisotropy = 8;
   const sfMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(hw * 1.94, 3.4),
     new THREE.MeshStandardMaterial({
-      map: createStartLineTexture(),
+      map: startLineTex,
       roughness: 0.78,
       polygonOffset: true,
       polygonOffsetFactor: -5,
@@ -1833,39 +2419,37 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     })
   );
   sfMesh.position.copy(startNode.pos).add(new THREE.Vector3(0, 0.055, 0));
-  sfMesh.rotation.x = -Math.PI / 2;
-  sfMesh.rotation.z = Math.atan2(-startNode.tangent.x, -startNode.tangent.z);
+  sfMesh.quaternion.setFromRotationMatrix(onRoad(startNode));
   sfMesh.renderOrder = 5;
   group.add(sfMesh);
 
-  const gridBoxMat = new THREE.MeshBasicMaterial({
-    color: 0xf4f6fa,
-    polygonOffset: true,
-    polygonOffsetFactor: -5,
-    polygonOffsetUnits: -5,
-  });
-  const gridLineGeo = new THREE.PlaneGeometry(2.6, 0.22);
-  const gridSideGeo = new THREE.PlaneGeometry(0.18, 1.3);
+  // Painted grid boxes, placed by the same functions that park the AI field
+  const gridPaint: THREE.Matrix4[] = [];
   for (let slot = 0; slot < 12; slot++) {
-    const nodeIdx = (startIdx - 2 - slot + n) % n;
-    const gnd = nodes[nodeIdx];
-    const lat = (slot % 2 === 0 ? -1 : 1) * 3.1;
-    const slotGroup = new THREE.Group();
-    slotGroup.position.copy(gnd.pos).addScaledVector(gnd.right, lat);
-    slotGroup.position.y += 0.04;
-    slotGroup.rotation.y = Math.atan2(-gnd.tangent.x, -gnd.tangent.z);
-
-    const frontLine = new THREE.Mesh(gridLineGeo, gridBoxMat);
-    frontLine.rotation.x = -Math.PI / 2;
-    const leftTick = new THREE.Mesh(gridSideGeo, gridBoxMat);
-    leftTick.rotation.x = -Math.PI / 2;
-    leftTick.position.set(-1.22, 0, 0.65);
-    const rightTick = new THREE.Mesh(gridSideGeo, gridBoxMat);
-    rightTick.rotation.x = -Math.PI / 2;
-    rightTick.position.set(1.22, 0, 0.65);
-    slotGroup.add(frontLine, leftTick, rightTick);
-    group.add(slotGroup);
+    const s = gridSlotDistance(circuit, slot) + GRID_NOSE_M;
+    const dist = (s + circuit.totalLength) % circuit.totalLength;
+    let i = n - 1;
+    while (i > 0 && nodes[i].dist > dist) i--;
+    const gnd = nodes[i];
+    const box = onRoad(gnd);
+    box.setPosition(
+      gnd.pos.clone().addScaledVector(gnd.tangent, dist - gnd.dist).addScaledVector(gnd.right, gridSlotLateral(slot))
+    );
+    const bar = (x: number, y: number, w: number, l: number): THREE.Matrix4 =>
+      box.clone().multiply(composeMatrix(x, y, 0.04, 0, 0, 0, w, l, 1));
+    gridPaint.push(bar(0, 0, 2.6, 0.22), bar(-1.22, -0.65, 0.18, 1.3), bar(1.22, -0.65, 0.18, 1.3));
   }
+  addInstanced(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshStandardMaterial({
+      color: 0xeef0f3,
+      roughness: 0.7,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    }),
+    gridPaint
+  );
 
   const gantry = new THREE.Group();
   gantry.position.copy(startNode.pos);
@@ -2025,27 +2609,64 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     occupied.push({ x: c.x, z: c.z, r: 24 });
   }
 
-  const panelFrameMat = new THREE.MeshStandardMaterial({ color: 0x151820, metalness: 0.6, roughness: 0.4 });
-  const panelGreenMat = new THREE.MeshBasicMaterial({ color: 0x18ff66 });
-  for (let i = 0; i < n; i += 48) {
+  // FIA digital marshal light panels: one facing the drivers at every real corner, more at regular posts in between
+  const ledHousings: THREE.Matrix4[] = [];
+  const ledFaces: THREE.Matrix4[] = [];
+  const ledYellow: THREE.Matrix4[] = [];
+  const ledWhite: THREE.Matrix4[] = [];
+  const ledNodes: number[] = [];
+  const placeLedPanel = (i: number, side: 1 | -1): boolean => {
     const nd = nodes[i];
-    if (nd.isTunnel) continue;
-    if (nd.isMonzaEscapeZone) continue; // Keep Monza T1/Roggia escape zones wide open!
-    const side: 1 | -1 = nd.curvature >= 0 ? -1 : 1;
-    if (isSuzukaTrack && hw + 5.4 > (side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist)) continue; // no verge at the crossover
-    const fPanel = new THREE.Group();
-    fPanel.position.copy(nd.pos).addScaledVector(nd.right, side * (hw + 4.6));
-    fPanel.position.y += 2.3;
-    fPanel.rotation.y = Math.atan2(-nd.tangent.x, -nd.tangent.z);
-
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.88, 0.16), panelFrameMat);
-    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.68), panelGreenMat);
-    screen.position.z = 0.09;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.5, 6), panelFrameMat);
-    pole.position.y = -1.45;
-    fPanel.add(frame, screen, pole);
-    group.add(fPanel);
+    if (nd.isTunnel || nd.isBridge) return false;
+    if (nd.isMonzaEscapeZone) return false; // Keep Monza T1/Roggia escape zones wide open!
+    if (ledNodes.some((k) => Math.min(Math.abs(k - i), n - Math.abs(k - i)) < 14)) return false;
+    const barrier = side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist;
+    const onVerge = barrier > hw + 6.2;
+    if (!onVerge && isSuzukaTrack) return false; // no room at the crossover
+    // Without a verge (Monaco) the panel looks over the top of the barrier instead
+    const p = nd.pos.clone().addScaledVector(nd.right, side * (onVerge ? hw + 4.6 : barrier + 1.1));
+    if (!onVerge && !clearOfTrack(p.x, p.z, 0.4)) return false;
+    const h = onVerge ? 2.35 : 3.3;
+    const base = composeMatrix(p.x, p.y, p.z, 0, Math.atan2(-nd.tangent.x, -nd.tangent.z), 0);
+    const part = (x: number, y: number, z: number, sx: number, sy: number, sz: number): THREE.Matrix4 =>
+      base.clone().multiply(composeMatrix(x, y, z, 0, 0, 0, sx, sy, sz));
+    ledHousings.push(
+      part(0, h, 0, 2.0, 1.3, 0.16),
+      part(0, h + 0.7, 0.1, 2.1, 0.08, 0.36), // sun hood
+      part(0, h / 2 - 0.75, -0.04, 0.14, h + 0.2, 0.14)
+    );
+    ledFaces.push(part(0, h, 0.09, 1.36, 1.1, 1));
+    ledYellow.push(part(-0.83, h, 0.09, 0.2, 1.1, 1));
+    ledWhite.push(part(0.83, h, 0.09, 0.2, 1.1, 1));
+    ledNodes.push(i);
+    return true;
+  };
+  for (const z of brakeZones) {
+    if (z.speedDrop < 6) continue;
+    const outside: 1 | -1 = nodes[z.apex].curvature > 0 ? -1 : 1;
+    // Past the apex on the outside, straight ahead of a braking driver; walk back up the road if that spot is taken
+    for (let back = -1; back <= 12; back += 2) if (placeLedPanel((z.apex - back + n) % n, outside)) break;
   }
+  for (let i = 0; i < n; i += 48) placeLedPanel(i, nodes[i].curvature >= 0 ? -1 : 1);
+  addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x0c0e12, metalness: 0.5, roughness: 0.32 }), ledHousings);
+  const ledTex = createLedMatrixTexture();
+  const ledMatrixMat = (): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ map: ledTex, toneMapped: false, fog: false });
+  const ledGreenMat = ledMatrixMat();
+  const ledYellowMat = ledMatrixMat();
+  const ledWhiteMat = ledMatrixMat();
+  const ledPlane = new THREE.PlaneGeometry(1, 1);
+  const ledStripPlane = new THREE.PlaneGeometry(1, 1);
+  const stripUv = ledStripPlane.attributes.uv as THREE.BufferAttribute;
+  for (let k = 0; k < stripUv.count; k++) stripUv.setX(k, stripUv.getX(k) * 0.125); // two LED columns
+  addInstanced(ledPlane, ledGreenMat, ledFaces);
+  addInstanced(ledStripPlane, ledYellowMat, ledYellow);
+  addInstanced(ledStripPlane, ledWhiteMat, ledWhite);
+  lightUpdaters.push((_level, time) => {
+    const wave = Math.sin(time * 4.2);
+    ledGreenMat.color.setRGB(0.02, 1.0, 0.32).multiplyScalar(0.93 + 0.07 * Math.sin(time * 1.7));
+    ledYellowMat.color.setRGB(1.0, 0.72, 0.02).multiplyScalar(0.16 + 0.84 * Math.max(0, wave) ** 0.6);
+    ledWhiteMat.color.setRGB(0.95, 0.97, 1.0).multiplyScalar(0.16 + 0.84 * Math.max(0, -wave) ** 0.6);
+  });
 
   const drsLineMat = new THREE.MeshBasicMaterial({
     color: 0x16e065,
@@ -2058,8 +2679,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     const dnd = nodes[dIdx];
     const line = new THREE.Mesh(new THREE.PlaneGeometry(hw * 1.9, 0.75), drsLineMat);
     line.position.copy(dnd.pos).add(new THREE.Vector3(0, 0.055, 0));
-    line.rotation.x = -Math.PI / 2;
-    line.rotation.z = Math.atan2(-dnd.tangent.x, -dnd.tangent.z);
+    line.quaternion.setFromRotationMatrix(onRoad(dnd));
     line.renderOrder = 5;
     group.add(line);
   }
@@ -2984,6 +3604,86 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     group.add(holder);
   }
 
+  // --- 10b. Stadium Floodlight Towers around start/finish and the major corners (5 draw calls in all) ---
+  const towerH = isMonacoTrack ? 19 : 27;
+  const mastMats: THREE.Matrix4[] = [];
+  const bankMats: THREE.Matrix4[] = [];
+  const lampMats: THREE.Matrix4[] = [];
+  const beamMats: THREE.Matrix4[] = [];
+  const lampGlows: number[] = [];
+  const aim = new THREE.Object3D();
+  const placeFloodlight = (i: number, preferred: 1 | -1): void => {
+    const nd = nodes[((i % n) + n) % n];
+    if (nd.isTunnel || nd.isBridge) return;
+    for (const beyond of [5, 9, 15, 24, 38, 54]) {
+      for (const side of [preferred, -preferred as 1 | -1]) {
+        const lat = side * ((side === 1 ? nd.rightBarrierDist : nd.leftBarrierDist) + beyond);
+        const x = nd.pos.x + nd.right.x * lat;
+        const z = nd.pos.z + nd.right.z * lat;
+        if (!clearOfTrack(x, z, 3) || !isFree(x, z, 2.5) || inSea(x, z)) continue;
+        const foot = groundY(x, z) - 1.5;
+        const top = nd.pos.y + towerH + beyond * 0.22; // taller when standing back behind a grandstand
+        mastMats.push(composeMatrix(x, (foot + top) / 2, z, 0, 0, 0, 1, top - foot, 1));
+        aim.position.set(x, top, z);
+        aim.lookAt(nd.pos.x, nd.pos.y, nd.pos.z);
+        aim.updateMatrix();
+        const part = (dz: number, sx: number, sy: number, sz: number): THREE.Matrix4 =>
+          aim.matrix.clone().multiply(composeMatrix(0, 0, dz, 0, 0, 0, sx, sy, sz));
+        bankMats.push(part(0.35, 5.4, 4.0, 0.5));
+        lampMats.push(part(0.62, 5.0, 3.7, 1));
+        beamMats.push(part(0.7, 1, 1, 1));
+        const glow = new THREE.Vector3(0, 0, 1.2).applyMatrix4(aim.matrix);
+        lampGlows.push(glow.x, glow.y, glow.z);
+        occupied.push({ x, z, r: 2 });
+        return;
+      }
+    }
+  };
+  for (const [i, side] of [[2, 1], [startIdx + 4, -1], [startIdx + 24, 1], [startIdx + 46, -1], [-22, -1], [-44, 1]] as const) {
+    placeFloodlight(i, side);
+  }
+  for (const z of brakeZones) {
+    if (z.speedDrop < 9) continue;
+    const outside: 1 | -1 = nodes[z.apex].curvature > 0 ? -1 : 1;
+    placeFloodlight(z.apex, outside);
+    if (z.speedDrop > 25) placeFloodlight(z.start, outside);
+  }
+  if (mastMats.length > 0) {
+    const towerSteel = new THREE.MeshStandardMaterial({ color: 0x9aa4b0, metalness: 0.65, roughness: 0.4 });
+    addInstanced(new THREE.CylinderGeometry(0.22, 0.5, 1, 8), towerSteel, mastMats);
+    addInstanced(unitBox, new THREE.MeshStandardMaterial({ color: 0x1a1d23, metalness: 0.5, roughness: 0.5 }), bankMats);
+    const lampMat = new THREE.MeshBasicMaterial({ map: createLampBankTexture(), toneMapped: false });
+    addInstanced(new THREE.PlaneGeometry(1, 1), lampMat, lampMats);
+
+    const beamLen = 30;
+    const beamGeo = new THREE.CylinderGeometry(2.1, 10.5, beamLen, 24, 1, true);
+    beamGeo.rotateX(-Math.PI / 2); // opens along +Z, the way the bank faces
+    beamGeo.translate(0, 0, beamLen / 2);
+    const beamMat = createBeamMaterial();
+    const beams = new THREE.InstancedMesh(beamGeo, beamMat, beamMats.length);
+    beamMats.forEach((m, i) => beams.setMatrixAt(i, m));
+    beams.renderOrder = 7;
+    group.add(beams);
+
+    const glowGeo = new THREE.BufferGeometry();
+    glowGeo.setAttribute('position', new THREE.Float32BufferAttribute(lampGlows, 3));
+    const glowMat = new THREE.PointsMaterial({
+      map: createHaloTexture(), color: 0xdfeaff, size: 24, sizeAttenuation: true, transparent: true, opacity: 0,
+      depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending,
+    });
+    const glows = new THREE.Points(glowGeo, glowMat);
+    glows.renderOrder = 7;
+    group.add(glows);
+
+    beams.visible = glows.visible = false;
+    lightUpdaters.push((level) => {
+      beams.visible = glows.visible = level > 0.01; // nothing to draw by day
+      lampMat.color.setScalar(0.5 + 0.8 * level);
+      beamMat.uniforms.uStrength.value = 0.26 * level;
+      glowMat.opacity = 0.85 * level;
+    });
+  }
+
   // --- 11. Detailed Multi-Part Non-Triangular 3D Forest Trees (Dense Monza Park Oaks & Styrian Pines!) ---
   const treePlacements: Array<{ x: number; y: number; z: number; scale: number; rotY: number; isPine: boolean; isBirch: boolean }> = [];
   const isAlpine = circuit.def.alpineMountains;
@@ -3698,23 +4398,55 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
     flagMats
   );
 
-  // Distant horizon mountain ridge
-  const mountainMat = new THREE.MeshStandardMaterial({
-    color: isSpaTrack ? 0x3f5a4a : isSilverstoneTrack ? 0x6b8570 : isSuzukaTrack ? 0x55735f : 0x4b627d,
-    roughness: 0.95,
-    flatShading: true,
-  });
-  const peakCount = isAlpine ? 30 : 18;
-  for (let i = 0; i < peakCount; i++) {
-    const ang = (i / peakCount) * Math.PI * 2;
-    const rad = Math.max(spanX, spanZ) * 0.62 + (i % 3) * 180;
-    if (inSea(centerX + Math.cos(ang) * rad, centerZ + Math.sin(ang) * rad)) continue; // open sea horizon
-    // Silverstone: long, low, hazy rises instead of peaks
-    const h = isSilverstoneTrack ? 34 + ((i * 53) % 30) : (isSpaTrack ? 95 : isAlpine ? 185 : 85) + ((i * 53) % 135);
-    const w = (isSilverstoneTrack ? 420 : 240) + ((i * 29) % 150);
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6), mountainMat);
-    peak.position.set(centerX + Math.cos(ang) * rad, h * 0.35 - 10, centerZ + Math.sin(ang) * rad);
-    group.add(peak);
+  // --- 13. Circuit-Specific Distant Horizon: Alps, Ardennes ridges, Riviera cliffs, Northamptonshire treeline, Mt. Fuji ---
+  group.add(
+    buildSkyline(circuit.def.id, centerX, centerZ, circuit.boundsMin.y, (b) =>
+      inSea(centerX + Math.cos(b) * 1400, centerZ + Math.sin(b) * 1400)
+    )
+  );
+
+  if (isMonacoTrack) {
+    // Monte Carlo's apartment towers terraced up the hillside above the circuit, their windows lit after dark
+    const blocks: THREE.Matrix4[] = [];
+    const blockCols: THREE.Color[] = [];
+    const tints = [0xf3e8d2, 0xe9d3b4, 0xf7f3ea, 0xdcc6ad, 0xe6dccb].map((c) => new THREE.Color(c));
+    for (let k = 0; k < 700 && blocks.length < 150; k++) {
+      const ang = k * 2.39996;
+      const rad = 260 + 1000 * jitter(k, 1);
+      const x = centerX + Math.cos(ang) * rad;
+      const z = centerZ + Math.sin(ang) * rad;
+      if (inSea(x, z) || !clearOfTrack(x, z, 70) || !isFree(x, z, 15)) continue;
+      const w = 15 + 13 * jitter(k, 2);
+      const h = 34 + 62 * jitter(k, 3) ** 2;
+      const y = groundY(x, z) - 10;
+      blocks.push(composeMatrix(x, y + h / 2, z, 0, Math.atan2(-(z - centerZ), x - centerX) + 0.5 * jitter(k, 4), 0, w * 0.75, h, w));
+      blockCols.push(tints[k % tints.length]);
+      occupied.push({ x, z, r: 15 });
+    }
+    const windows = createTowerWindowTextures();
+    const blockMat = new THREE.MeshStandardMaterial({
+      map: windows.facade, emissiveMap: windows.lit, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.8,
+    });
+    addInstanced(unitBox, blockMat, blocks, group, blockCols);
+    lightUpdaters.push((level) => {
+      blockMat.emissiveIntensity = 1.3 * level;
+      blockMat.color.setScalar(1 - 0.78 * level); // the hillside is far beyond the circuit's floodlights
+    });
+  } else if (isSilverstoneTrack) {
+    // More of the old airfield: rows of arched hangars out on the flat horizon
+    const farHangars: THREE.Matrix4[] = [];
+    for (let k = 0; k < 14; k++) {
+      const ang = 0.5 + Math.floor(k / 3) * 1.27 + (k % 3) * 0.055;
+      const rad = terrainSize * 0.4;
+      const x = centerX + Math.cos(ang) * rad;
+      const z = centerZ + Math.sin(ang) * rad;
+      if (!clearOfTrack(x, z, 120) || !isFree(x, z, 26)) continue;
+      farHangars.push(composeMatrix(x, groundY(x, z) - 1, z, 0, -ang, 0, 64, 17, 24));
+    }
+    const hangarShell = new THREE.CylinderGeometry(1, 1, 1, 14, 1, false, -Math.PI / 2, Math.PI); // half barrel, +Z up
+    hangarShell.rotateX(-Math.PI / 2);
+    hangarShell.rotateY(Math.PI / 2);
+    addInstanced(hangarShell, new THREE.MeshStandardMaterial({ color: 0x8a968f, roughness: 0.7, metalness: 0.25 }), farHangars);
   }
 
   return { group, racingLineMesh, updateDynamicRacingLine };
