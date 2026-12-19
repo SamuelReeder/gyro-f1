@@ -48,12 +48,14 @@
                   <span id="hud-corner">MAIN STRAIGHT</span>
                 </div>
                 <div class="lap-line mono">
+                  <span id="hud-position" class="pos-pill hidden">P6/6</span>
                   <span class="lap-badge">L<span id="hud-lap">1</span></span>
                   <span id="hud-laptime">0:00.00</span>
                   <span id="hud-delta" class="delta-badge hidden"></span>
                   <span id="hud-best-wrap" class="best-wrap hidden">
                     PB <span id="hud-best">--:--.--</span>
                   </span>
+                  <span id="hud-next-medal" class="next-medal hidden"></span>
                 </div>
               </div>
             </div>
@@ -92,6 +94,9 @@
               </button>
             </div>
           </div>
+
+          <!-- Grand Prix live standings (max 4 rows, filled by main.ts) -->
+          <div id="hud-standings" class="standings-tower mono hidden" aria-label="Live standings"></div>
 
           <!-- Invisible-until-damaged micro car damage silhouette (nose up) -->
           <div id="hud-damage-badge" class="damage-badge" aria-label="Car damage">
@@ -166,7 +171,6 @@
             <span id="hud-sector-delta" class="sector-delta"></span>
           </div>
 
-          <div id="hud-toast" class="hud-toast"></div>
         </div>
 
         <!-- F1 TV Instant Replay Broadcast Bar (hidden until Replay is active) -->
@@ -178,10 +182,57 @@
           <button id="btn-replay-exit" class="replay-btn exit">EXIT</button>
         </div>
 
+        <!-- Checkered Flag / Podium Card (hidden until a Grand Prix finishes) -->
+        <div id="race-result-overlay" class="hidden" role="dialog" aria-labelledby="result-headline">
+          <div class="result-card">
+            <div class="result-flag"></div>
+            <div class="result-head">
+              <h2 id="result-headline">P1 · GRAND PRIX VICTORY!</h2>
+              <span id="result-circuit" class="result-circuit">MONZA · ITALY</span>
+            </div>
+            <div class="result-stats">
+              <div><span>TOTAL TIME</span><b id="result-time" class="mono">--</b></div>
+              <div><span>BEST LAP</span><b id="result-best" class="mono">--</b></div>
+              <div><span>OVERTAKES</span><b id="result-overtakes" class="mono">0</b></div>
+              <div><span>RACECRAFT</span><b id="result-clean">CLEAN RACE</b></div>
+            </div>
+            <div class="result-columns">
+              <div id="result-standings" class="result-standings mono"></div>
+              <div class="result-rewards">
+                <div class="result-earned mono">
+                  <span id="result-xp" class="earned-xp">+0 XP</span>
+                  <span id="result-credits" class="earned-cr">+0 CR</span>
+                </div>
+                <div class="result-level">
+                  <span id="result-level">LVL 1</span>
+                  <span id="result-level-xp" class="mono">0 / 400 XP</span>
+                </div>
+                <div class="xp-track"><div id="result-xp-fill" class="xp-fill"></div></div>
+                <div id="result-unlocks" class="result-unlocks"></div>
+              </div>
+            </div>
+            <div class="result-actions">
+              <button id="btn-race-again" class="primary-btn">RACE AGAIN</button>
+              <button id="btn-next-circuit" class="result-btn">
+                NEXT CIRCUIT<span id="result-next-name">SPA</span>
+              </button>
+              <button id="btn-result-paddock" class="result-btn">PADDOCK / MENU</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Sleek Motorsport Launch Overlay -->
         <div id="start-overlay">
           <div class="start-card">
             <div class="start-accent-bar"></div>
+            <div class="career-bar" aria-label="Driver career">
+              <span id="career-rank" class="rank-badge">ROOKIE</span>
+              <span id="career-level" class="career-level mono">LVL 1</span>
+              <div id="career-xp" class="xp-track career-xp"><div id="career-xp-fill" class="xp-fill"></div></div>
+              <span id="career-medals" class="career-stat"><i class="medal-dot gold"></i><b>0/6</b></span>
+              <span id="career-wins" class="career-stat">🏆 <b>0</b></span>
+              <span id="career-credits" class="career-stat credits"><b>0</b> CR</span>
+            </div>
             <div class="start-grid">
               <div class="start-left">
                 <div class="brand-tag">F1 TELEMETRY · 240HZ SIM</div>
@@ -242,11 +293,20 @@
                     <button class="livery-btn" data-livery="papaya"><i class="livery-swatch papaya"></i>PAPAYA</button>
                     <button class="livery-btn" data-livery="silver"><i class="livery-swatch silver"></i>SILVER</button>
                     <button class="livery-btn" data-livery="bull"><i class="livery-swatch bull"></i>BULL</button>
+                    <button class="livery-btn prestige" data-livery="stealth-carbon"><i class="livery-swatch stealth-carbon"></i><em class="livery-lock"></em><span>STEALTH</span></button>
+                    <button class="livery-btn prestige" data-livery="monza-special"><i class="livery-swatch monza-special"></i><em class="livery-lock"></em><span>MONZA SP</span></button>
+                    <button class="livery-btn prestige" data-livery="gulf-heritage"><i class="livery-swatch gulf-heritage"></i><em class="livery-lock"></em><span>GULF</span></button>
+                    <button class="livery-btn prestige" data-livery="championship-gold"><i class="livery-swatch championship-gold"></i><em class="livery-lock"></em><span>GOLD</span></button>
                   </div>
                 </div>
               </div>
 
               <div class="start-right">
+                <div class="mode-toggle" role="group" aria-label="Game mode">
+                  <button class="mode-btn active" data-mode="gp"><strong>GRAND PRIX</strong><span>3 laps · 5 rivals · from P6</span></button>
+                  <button class="mode-btn" data-mode="time-attack"><strong>TIME ATTACK</strong><span>Hotlap for medals</span></button>
+                </div>
+
                 <div class="seg-row">
                   <span class="seg-label">CAMERA</span>
                   <div class="seg-group">
@@ -284,7 +344,7 @@
                 </div>
 
                 <button id="btn-start-gyro" class="primary-btn">
-                  <span>LAUNCH SESSION</span>
+                  <span id="launch-label">LAUNCH GRAND PRIX</span>
                 </button>
 
                 <div class="start-sub-actions">
@@ -307,12 +367,13 @@
             <div class="drawer-header">
               <div class="drawer-title-wrap">
                 <span class="drawer-dot"></span>
-                <h2>PIT WALL · SETUP &amp; CONTROLS</h2>
+                <h2>PIT WALL · SETUP</h2>
               </div>
               <div class="drawer-quick">
                 <button id="btn-replay" class="ghost-btn compact">Replay</button>
                 <button id="btn-flip" class="ghost-btn compact">Flip</button>
                 <button id="btn-reset" class="ghost-btn compact">Reset Car</button>
+                <button id="btn-paddock" class="ghost-btn compact">Paddock</button>
                 <button id="btn-close-settings" class="primary-mini">RESUME</button>
               </div>
             </div>
@@ -430,6 +491,10 @@
                     <button class="livery-btn" data-livery="papaya"><i class="livery-swatch papaya"></i>PAPAYA</button>
                     <button class="livery-btn" data-livery="silver"><i class="livery-swatch silver"></i>SILVER</button>
                     <button class="livery-btn" data-livery="bull"><i class="livery-swatch bull"></i>BULL</button>
+                    <button class="livery-btn prestige" data-livery="stealth-carbon"><i class="livery-swatch stealth-carbon"></i><em class="livery-lock"></em><span>STEALTH</span></button>
+                    <button class="livery-btn prestige" data-livery="monza-special"><i class="livery-swatch monza-special"></i><em class="livery-lock"></em><span>MONZA SP</span></button>
+                    <button class="livery-btn prestige" data-livery="gulf-heritage"><i class="livery-swatch gulf-heritage"></i><em class="livery-lock"></em><span>GULF</span></button>
+                    <button class="livery-btn prestige" data-livery="championship-gold"><i class="livery-swatch championship-gold"></i><em class="livery-lock"></em><span>GOLD</span></button>
                   </div>
                 </div>
 
@@ -524,6 +589,9 @@
             </section>
           </div>
         </div>
+
+        <!-- One shared toast above every overlay: driving messages and queued career rewards -->
+        <div id="hud-toast" class="hud-toast" role="status"></div>
       </div>
     </div>
 

@@ -58,6 +58,8 @@ body,
   width: 100vw;
   height: 100vh;
   transform: translate(-50%, -50%) rotate(0deg);
+  /* Media queries see the unrotated viewport, so short-screen layouts query the stage itself */
+  container: stage / size;
   z-index: 10;
   pointer-events: none;
 }
@@ -174,6 +176,7 @@ body,
 #hud-root.immersive .hud-bottom-minimal,
 #hud-root.immersive .damage-badge,
 #hud-root.immersive .sector-pill,
+#hud-root.immersive .standings-tower,
 #hud-root.immersive .icon-circle:not(#btn-fullscreen) {
   opacity: 0;
   pointer-events: none;
@@ -531,10 +534,12 @@ body,
 }
 
 .hud-toast {
+  --toast-accent: transparent;
   position: absolute;
   top: 44px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 60; /* above the launch sheet, Pit Wall and podium card */
   background: rgba(10, 13, 20, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.16);
   backdrop-filter: blur(10px);
@@ -546,12 +551,33 @@ body,
   padding: 5px 14px;
   border-radius: 999px;
   opacity: 0;
-  transition: opacity 0.22s;
+  transition: opacity 0.18s;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 .hud-toast.visible {
   opacity: 1;
+}
+
+/* Never over the start lights, and clear of the career bar in the menu */
+#landscape-stage:has(#start-lights:not(.hidden)) .hud-toast {
+  top: 92px;
+}
+
+#landscape-stage:has(#start-overlay:not(.hidden)) .hud-toast {
+  top: 12px;
+}
+
+.hud-toast.reward {
+  border-color: var(--toast-accent);
+  box-shadow: 0 0 16px -4px var(--toast-accent);
+}
+
+.hud-toast b {
+  margin-left: 6px;
+  font-weight: 800;
+  color: #7df0a8;
 }
 
 /* --- Sleek Segmented Controls --- */
@@ -679,6 +705,10 @@ body,
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+}
+
+.track-btn .medal-dot {
+  margin-left: auto;
 }
 
 .track-picker.compact {
@@ -822,6 +852,7 @@ body,
 }
 
 .ghost-btn.compact {
+  white-space: nowrap;
   padding: 5px 10px;
 }
 
@@ -1145,7 +1176,7 @@ body,
 
 .livery-picker {
   display: grid;
-  grid-template-columns: 1.35fr 1.1fr 1fr 0.9fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
   margin-top: 5px;
 }
@@ -1161,9 +1192,10 @@ body,
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--stroke);
   color: var(--muted);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.14s, color 0.14s;
 }
@@ -1196,6 +1228,44 @@ body,
 
 .livery-swatch.bull {
   background: linear-gradient(90deg, #121f46 62%, #facc15 62%);
+}
+
+.livery-swatch.stealth-carbon {
+  background: linear-gradient(90deg, #1d2026 62%, #c4ff00 62%);
+}
+
+.livery-swatch.monza-special {
+  background: linear-gradient(90deg, #a80410 50%, #f4f5f0 50% 72%, #ffd400 72%);
+}
+
+.livery-swatch.gulf-heritage {
+  background: linear-gradient(90deg, #8ec6e2 62%, #ff6a13 62%);
+}
+
+.livery-swatch.championship-gold {
+  background: linear-gradient(90deg, #0b0d16 50%, #f0b93a 50%);
+}
+
+/* Locked: dashed and dimmed, with the price between the name and the swatch */
+.livery-btn.locked {
+  gap: 2px;
+  border-style: dashed;
+}
+
+.livery-btn.locked > span {
+  opacity: 0.6;
+}
+
+.livery-lock {
+  color: #ffd66b;
+  font-size: 7.5px;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1.2;
+}
+
+.livery-lock:empty {
+  display: none;
 }
 
 /* --- Slipstream TOW micro pill (mirrors the ERS pill on the dock's left edge) --- */
@@ -1426,4 +1496,496 @@ body,
   width: 0%;
   height: 100%;
   background: linear-gradient(90deg, #ff443a, #ffd166);
+}
+
+/* --- Career Header Bar --- */
+.career-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 22px;
+  border-bottom: 1px solid var(--stroke);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.rank-badge {
+  --rank: #9aa5b1;
+  padding: 3px 9px;
+  border: 1px solid var(--rank);
+  border-radius: 5px;
+  color: var(--rank);
+  background: color-mix(in srgb, var(--rank) 13%, transparent);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.xp-track {
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.career-xp {
+  flex: 1;
+  min-width: 40px;
+}
+
+.xp-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #16e065, #7df0a8);
+  transition: width 1.1s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.career-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+
+.career-stat b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.career-stat.credits b {
+  color: #ffd66b;
+}
+
+.medal-dot {
+  --medal: transparent;
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--medal);
+  box-shadow: 0 0 7px -1px var(--medal);
+}
+
+.medal-dot.none {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: none;
+}
+
+.medal-dot.bronze {
+  --medal: #cd7f32;
+}
+
+.medal-dot.silver {
+  --medal: #c8d2dc;
+}
+
+.medal-dot.gold {
+  --medal: #ffc83d;
+}
+
+.medal-dot.platinum {
+  --medal: #8ef0ff;
+}
+
+/* --- Game Mode Toggle --- */
+.mode-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 11px;
+}
+
+.mode-btn {
+  padding: 9px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--stroke);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.mode-btn strong {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+}
+
+.mode-btn span {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
+  opacity: 0.8;
+}
+
+.mode-btn.active {
+  color: #fff;
+  border-color: rgba(225, 6, 0, 0.8);
+  background: rgba(225, 6, 0, 0.2);
+}
+
+/* --- Grand Prix HUD: position pill, medal target & standings mini-tower --- */
+.pos-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(245, 247, 251, 0.92);
+  color: #0a0d14;
+  font-size: 12px;
+  font-weight: 900;
+  text-shadow: none;
+}
+
+.pos-pill.leading {
+  background: #ffc83d;
+}
+
+.next-medal {
+  font-size: 9.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.standings-tower {
+  position: absolute;
+  top: calc(max(10px, env(safe-area-inset-top)) + 40px);
+  left: max(16px, env(safe-area-inset-left));
+  width: 108px;
+  padding: 2px 0;
+  border-radius: 6px;
+  background: rgba(8, 11, 18, 0.34);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(241, 245, 249, 0.82);
+  pointer-events: none;
+  transition: opacity 0.22s;
+}
+
+.tower-row {
+  display: grid;
+  grid-template-columns: 19px 1fr auto;
+  align-items: center;
+  padding: 1.5px 6px 1.5px 5px;
+  border-left: 2.5px solid var(--team);
+  line-height: 1.3;
+}
+
+.tower-row span:last-child {
+  font-size: 9px;
+  opacity: 0.78;
+}
+
+.tower-row.you {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+
+/* The damage silhouette shares this corner: in a race it sits beside the tower */
+#hud-root.gp-mode .damage-badge {
+  left: calc(max(16px, env(safe-area-inset-left)) + 116px);
+}
+
+/* --- Checkered Flag / Podium Card --- */
+#race-result-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: radial-gradient(circle at 50% 15%, rgba(255, 200, 61, 0.12), rgba(5, 7, 11, 0.66));
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+  pointer-events: auto;
+  animation: result-in 0.45s ease-out;
+}
+
+@keyframes result-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.result-card {
+  width: min(620px, 96%);
+  max-height: 100%;
+  overflow: hidden auto;
+  border: 1px solid var(--stroke);
+  border-radius: 18px;
+  background: var(--glass-heavy);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.result-flag {
+  height: 8px;
+  background: repeating-conic-gradient(#f5f7fb 0 25%, #11141c 0 50%) 0 0 / 8px 8px;
+  opacity: 0.85;
+}
+
+.result-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 20px 0;
+}
+
+.result-head h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.result-circuit {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  text-align: right;
+}
+
+.result-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 11px 20px;
+  padding: 8px 0;
+  border: solid var(--stroke);
+  border-width: 1px 0;
+}
+
+.result-stats span {
+  display: block;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.result-stats b {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+#result-clean {
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 17px;
+  color: var(--muted);
+}
+
+#result-clean.clean {
+  color: #5ef29a;
+}
+
+.result-columns {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 18px;
+  padding: 0 20px;
+}
+
+.result-standings {
+  font-size: 11px;
+}
+
+.result-row {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  padding: 3px 8px;
+  border-left: 3px solid var(--team);
+  color: rgba(241, 245, 249, 0.82);
+}
+
+.result-row + .result-row {
+  margin-top: 1px;
+}
+
+.result-row span:first-child {
+  font-weight: 800;
+}
+
+.result-row.you {
+  background: rgba(255, 255, 255, 0.13);
+  color: #fff;
+  font-weight: 800;
+}
+
+.result-earned {
+  display: flex;
+  gap: 14px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.earned-xp {
+  color: #7df0a8;
+}
+
+.earned-cr {
+  color: #ffd66b;
+}
+
+.result-level {
+  display: flex;
+  justify-content: space-between;
+  margin: 6px 0 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.result-unlocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 9px;
+}
+
+.unlock-chip {
+  padding: 3px 7px;
+  border: 1px solid color-mix(in srgb, var(--chip) 60%, transparent);
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--chip) 13%, transparent);
+  color: var(--chip);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.result-actions {
+  display: grid;
+  grid-template-columns: 1.15fr 1.15fr 1fr;
+  gap: 8px;
+  padding: 14px 20px 16px;
+}
+
+.result-actions .primary-btn {
+  margin: 0;
+}
+
+.result-btn {
+  padding: 8px;
+  border: 1px solid var(--stroke-hi);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.result-btn span {
+  display: block;
+  margin-top: 1px;
+  font-size: 8.5px;
+  color: var(--muted);
+}
+
+.result-btn:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* --- Short stages (phones held sideways): everything on one screen, no scrolling --- */
+@container stage (max-height: 480px) {
+  #start-overlay,
+  #race-result-overlay {
+    padding: 6px;
+  }
+
+  .start-card {
+    width: min(780px, 98%);
+  }
+
+  .career-bar {
+    padding: 6px 18px;
+  }
+
+  .start-grid {
+    padding: 8px 18px;
+    gap: 18px;
+  }
+
+  .start-left h1 {
+    margin: 0 0 6px;
+    font-size: 22px;
+  }
+
+  .brand-tag,
+  .start-left .subtitle {
+    display: none;
+  }
+
+  .start-left .track-btn {
+    padding: 4px 9px;
+  }
+
+  .livery-block {
+    margin-top: 7px;
+  }
+
+  .mode-toggle {
+    margin-bottom: 7px;
+  }
+
+  .mode-btn {
+    padding: 6px;
+  }
+
+  .start-right .seg-row {
+    margin-bottom: 4px;
+  }
+
+  .start-right .seg-btn {
+    padding: 4px 8px;
+  }
+
+  .primary-btn {
+    padding: 9px;
+  }
+
+  .start-sub-actions,
+  .sensor-status {
+    margin-top: 5px;
+  }
+
+  .ghost-btn {
+    padding: 5px 6px;
+  }
+
+  .result-head {
+    padding-top: 8px;
+  }
+
+  .result-stats {
+    margin: 7px 20px;
+    padding: 5px 0;
+  }
+
+  .result-row {
+    padding: 2px 8px;
+  }
+
+  .result-actions {
+    padding: 9px 20px 10px;
+  }
+
+  /* The minimap is lifted above the thumb pedals here, right where the tower would be */
+  #hud-root.thumb-mode .standings-tower {
+    left: calc(max(16px, env(safe-area-inset-left)) + 122px);
+  }
+
+  #hud-root.thumb-mode.gp-mode .damage-badge {
+    left: calc(max(16px, env(safe-area-inset-left)) + 238px);
+  }
 }
