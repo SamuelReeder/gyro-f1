@@ -667,7 +667,7 @@ function createEngineCoverTexture(p: LiveryPalette): THREE.CanvasTexture {
   for (const dir of [-1, 1]) {
     ctx.save();
     ctx.transform(0, dir, dir, 0, SPINE + dir * 206, 405);
-    ctx.fillText('APEX 180', 0, 0);
+    ctx.fillText('GYRO F1', 0, 0);
     ctx.restore();
   }
 
@@ -804,7 +804,7 @@ function createSharkFinTexture(mirrorText: boolean, p: LiveryPalette): THREE.Can
   ctx.fillStyle = p.text;
   fillLiveryText(ctx, '18', px(1.33), py(0.885), mirrorText);
   ctx.font = 'italic 900 40px system-ui, -apple-system, sans-serif';
-  fillLiveryText(ctx, 'APEX 180', px(0.86), py(1.0), mirrorText);
+  fillLiveryText(ctx, 'GYRO F1', px(0.86), py(1.0), mirrorText);
 
   // Service seam with Dzus fasteners
   drawPanelSeam(ctx, [[px(1.19), py(1.0)], [px(1.19), py(0.7)]]);
@@ -895,7 +895,7 @@ function createHelmetTexture(p: LiveryPalette): THREE.CanvasTexture {
   // Side sponsor branding (wraps the u = 0/1 seam on -X, centred at u = 0.5 on +X)
   ctx.font = 'italic 900 46px system-ui, -apple-system, sans-serif';
   ctx.fillStyle = isLightColor(p.helmetShell) ? '#181c24' : p.helmetCrest;
-  for (const x of [0, 512, W]) ctx.fillText('APEX 180', x, 300);
+  for (const x of [0, 512, W]) ctx.fillText('GYRO F1', x, 300);
 
   // Chin band with crest-colour trim
   ctx.fillStyle = p.helmetCrown;
@@ -1092,14 +1092,14 @@ function createSidepodLiveryTexture(p: LiveryPalette): THREE.CanvasTexture {
     for (let v = 0.26; v < 0.82; v += 0.07) drawDzus(ctx, cx + dx + (dx > 0 ? 10 : -10), yv(v), 4);
   }
 
-  // Branding: APEX 180 on the outboard shoulder, P-ZERO tag on the top surface
+  // Branding: GYRO F1 on the outboard shoulder, P-ZERO tag on the top surface
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = 'italic 900 46px system-ui, -apple-system, sans-serif';
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.fillText('APEX 180', cx + 3, yv(0.33) + 3);
+  ctx.fillText('GYRO F1', cx + 3, yv(0.33) + 3);
   ctx.fillStyle = p.text;
-  ctx.fillText('APEX 180', cx, yv(0.33));
+  ctx.fillText('GYRO F1', cx, yv(0.33));
 
   ctx.fillStyle = '#11141b';
   ctx.beginPath();
@@ -1210,7 +1210,7 @@ function createDrsFlapTexture(p: LiveryPalette): THREE.CanvasTexture {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = p.text;
   ctx.font = 'italic 900 64px system-ui, -apple-system, sans-serif';
-  fillLiveryText(ctx, 'APEX 180', W / 2, H / 4, false, 1.58, true);
+  fillLiveryText(ctx, 'GYRO F1', W / 2, H / 4, false, 1.58, true);
   ctx.fillStyle = p.accent;
   ctx.font = '900 34px system-ui, -apple-system, sans-serif';
   fillLiveryText(ctx, 'P-ZERO', W * 0.12, H / 4, false, 1.58, true);

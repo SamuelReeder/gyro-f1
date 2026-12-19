@@ -80,9 +80,9 @@ export class GyroController {
   public settings: GyroSettings = {
     maxLockDeg: 45,
     pedalPitchRangeDeg: 18,
-    pedalDeadzoneDeg: 2.5,
-    steerDeadzoneDeg: 1.2,
-    steerLinearity: 1.2,
+    pedalDeadzoneDeg: 2.8,
+    steerDeadzoneDeg: 2.2,
+    steerLinearity: 1.45,
     invertPedals: false,
     tiltStyle: 'brake-tilt',
     horizonLock: true,
@@ -406,7 +406,7 @@ export class GyroController {
       return this.updateDesktop(safeDt, hudBaseAngleDeg);
     }
 
-    const alphaSteer = 1 - Math.exp(-safeDt / 0.016);
+    const alphaSteer = 1 - Math.exp(-safeDt / 0.028);
     const prevSmoothedSteer = this.smoothedSteerRad;
     this.smoothedSteerRad += (this.unwrappedSteerRad - this.smoothedSteerRad) * alphaSteer;
 
@@ -464,8 +464,8 @@ export class GyroController {
     const brk = this.keys.has('KeyS') || this.keys.has('ArrowDown');
 
     const lock = this.settings.maxLockDeg;
-    const steerRate = lock * 2.4;
-    const returnRate = lock * 3.4;
+    const steerRate = lock * 1.85;
+    const returnRate = lock * 3.6;
 
     if (steerLeft && !steerRight) {
       this.desktopPhysicalDeg = Math.max(-lock, this.desktopPhysicalDeg - steerRate * dt);

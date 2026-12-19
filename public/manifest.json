@@ -1,6 +1,6 @@
 {
-  "name": "APEX 180 — F1 Gyro Sim",
-  "short_name": "APEX 180",
+  "name": "GYRO F1 — 3D F1 Gyro Sim",
+  "short_name": "GYRO F1",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",

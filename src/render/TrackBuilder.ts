@@ -785,7 +785,7 @@ function createBarrierTexture(trackName: string): THREE.CanvasTexture {
   ctx.font = '900 42px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('APEX 180', 130, 92);
+  ctx.fillText('GYRO F1', 130, 92);
 
   ctx.fillStyle = '#e10600';
   ctx.fillRect(280, 52, 230, 76);
@@ -824,7 +824,7 @@ function createSilverstoneBarrierTexture(): THREE.CanvasTexture {
   }
   const boards: Array<[number, number, string, string, string]> = [
     [16, 330, '#1c3f94', '#ffffff', 'SILVERSTONE'],
-    [362, 206, '#f4f6fa', '#11141a', 'APEX 180'],
+    [362, 206, '#f4f6fa', '#11141a', 'GYRO F1'],
     [584, 246, '#c8102e', '#ffffff', 'BRITISH GP'],
     [846, 162, '#0b5d3b', '#ffffff', 'F1 SIM'],
   ];
@@ -929,7 +929,7 @@ function createArmcoTexture(): THREE.CanvasTexture {
   ctx.textBaseline = 'middle';
   const plates: Array<[number, string, string, string]> = [
     [200, '#e10600', '#ffffff', 'MONACO'],
-    [680, '#f4f6fa', '#11141a', 'APEX 180'],
+    [680, '#f4f6fa', '#11141a', 'GYRO F1'],
   ];
   for (const [x, bg, fg, label] of plates) {
     ctx.fillStyle = bg;
@@ -1277,7 +1277,7 @@ function createSponsorTowerTexture(trackName: string): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   const panels: Array<[string, string, string]> = [
     ['#e10600', '#ffffff', trackName],
-    ['#facc15', '#11141a', 'APEX 180'],
+    ['#facc15', '#11141a', 'GYRO F1'],
     ['#0ea5e9', '#ffffff', 'F1 SIM'],
     ['#f4f6fa', '#11141a', 'P-ZERO'],
   ];
@@ -2499,7 +2499,7 @@ export function buildCircuitScene(circuit: Circuit): BuiltTrackScene {
   // Overhead F1 Sponsor Bridges
   const bridgeLabels = [
     `${displayName} · ${circuit.def.country.toUpperCase()}`,
-    'APEX 180 · FORMULA SIM',
+    'GYRO F1 · FORMULA SIM',
     'PIRELLI · DRS ZONE',
   ];
   const bridgeFracs = isMonacoTrack

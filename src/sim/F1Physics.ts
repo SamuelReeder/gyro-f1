@@ -481,10 +481,10 @@ export class F1Physics {
    * Returns normalized force [0 .. ~1.0] as function of normalized slip magnitude `s`.
    */
   private pacejkaNormalized(s: number): number {
-    // Tuned for slick F1 tires: sharp linear climb, crisp peak at s = 1.0, progressive dropoff past limit
-    const B = 1.48;
-    const C = 1.42;
-    const E = -0.35;
+    // Tuned for slick F1 tires: crisp bite with progressive, catchable breakaway past the peak
+    const B = 1.42;
+    const C = 1.32;
+    const E = -0.25;
     const x = B * s;
     const raw = Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
     return raw;
@@ -508,44 +508,53 @@ export class F1Physics {
     if (this.settings.brakingAssist !== 'off' && this.vf > 12) {
       const nodes = this.circuit.nodes;
       const n = nodes.length;
-      const lookIdx = (sample.index + 3) % n;
-      const targetSpd =
-        nodes[lookIdx].idealSpeedMs *
-        (this.settings.brakingAssist === 'high' ? 0.96 : 1.1) *
-        (wet ? 0.86 : 1); // brake earlier on a wet track
-      const overspeed = this.vf - targetSpd;
-      const gain = this.settings.brakingAssist === 'high' ? 0.11 : 0.065;
-      const targetAutoBrake =
-        overspeed > 1.2
-          ? clamp((overspeed - 1.2) * gain, 0, this.settings.brakingAssist === 'high' ? 0.92 : 0.72)
-          : 0;
-      const bAlpha = 1 - Math.exp(-dt / (targetAutoBrake > this.autoBrakeSmoothed ? 0.06 : 0.14));
+      const isHigh = this.settings.brakingAssist === 'high';
+      // Dynamic speed-proportional braking lookahead so heavy chicanes & hairpins brake in time
+      const lookMax = clamp(Math.round(this.vf * (isHigh ? 0.16 : 0.12)), 4, 15);
+      let requiredBrake = 0;
+      const wetMulBrake = wet ? 0.85 : 1;
+      const paceMul = isHigh ? 0.94 : 1.06;
+      const comfortDecel = (isHigh ? 17.5 : 22.0) * wetMulBrake; // m/s^2 target deceleration
+
+      for (let step = 2; step <= lookMax; step++) {
+        const idx = (sample.index + step) % n;
+        const targetSpd = nodes[idx].idealSpeedMs * paceMul * wetMulBrake;
+        if (this.vf > targetSpd + 1.0) {
+          const distM = Math.max(8, step * 10);
+          const neededDecel = (this.vf * this.vf - targetSpd * targetSpd) / (2 * distM);
+          const ratio = clamp((neededDecel - comfortDecel * 0.45) / comfortDecel, 0, 1);
+          if (ratio > requiredBrake) requiredBrake = ratio;
+        }
+      }
+
+      const targetAutoBrake = clamp(requiredBrake, 0, isHigh ? 0.95 : 0.78);
+      const bAlpha = 1 - Math.exp(-dt / (targetAutoBrake > this.autoBrakeSmoothed ? 0.055 : 0.14));
       this.autoBrakeSmoothed += (targetAutoBrake - this.autoBrakeSmoothed) * bAlpha;
 
       assistedBrake = Math.max(assistedBrake, this.autoBrakeSmoothed);
-      assistedThrottle *= clamp(1 - this.autoBrakeSmoothed * 1.25, 0, 1);
+      assistedThrottle *= clamp(1 - this.autoBrakeSmoothed * 1.35, 0, 1);
     } else {
       this.autoBrakeSmoothed = 0;
     }
 
-    if (this.settings.steeringAssist && this.vf > 6) {
-      // Gentle heading alignment + off-track edge nudge (never fights strong driver steering!)
-      const trackYaw = Math.atan2(-sample.tangent.x, -sample.tangent.z);
+    if (this.settings.steeringAssist && this.vf > 5) {
+      // Smooth heading alignment + proactive track-edge guard (stays natural and never fights hard turns)
+      const nodes = this.circuit.nodes;
+      const lookNode = nodes[(sample.index + 2) % nodes.length];
+      const trackYaw = Math.atan2(-lookNode.tangent.x, -lookNode.tangent.z);
       let yawErr = trackYaw - this.yaw;
       while (yawErr > Math.PI) yawErr -= Math.PI * 2;
       while (yawErr < -Math.PI) yawErr += Math.PI * 2;
-      // If track curves right (trackYaw < yaw -> yawErr < 0), steer right (+1)
-      const alignNudge = clamp(-yawErr * 0.55, -0.35, 0.35);
+      const alignNudge = clamp(-yawErr * 0.65, -0.45, 0.45);
 
-      const safeHalf = this.circuit.halfWidth * 0.62;
+      const safeHalf = this.circuit.halfWidth * 0.56;
       let edgeNudge = 0;
       if (Math.abs(sample.lateralOffset) > safeHalf) {
-        const excess = (Math.abs(sample.lateralOffset) - safeHalf) / 5.5;
-        edgeNudge = -Math.sign(sample.lateralOffset) * clamp(excess * 0.42, 0, 0.45);
+        const excess = (Math.abs(sample.lateralOffset) - safeHalf) / 4.2;
+        edgeNudge = -Math.sign(sample.lateralOffset) * clamp(excess * 0.55, 0, 0.58);
       }
 
-      // Blend gently so the driver always remains in command
-      assistedSteer = clamp(assistedSteer + alignNudge * 0.48 + edgeNudge * 0.55, -1, 1);
+      assistedSteer = clamp(assistedSteer + alignNudge * 0.58 + edgeNudge * 0.68, -1, 1);
     }
 
     // Auto-close DRS under braking or outside DRS zone
@@ -600,8 +609,11 @@ export class F1Physics {
       }
     }
 
-    // Road wheel steer angle with subtle Ackermann geometry
-    const baseSteerRad = clamp(assistedSteer, -1, 1) * this.maxRoadSteerRad;
+    // Speed-sensitive road wheel steering: full 21.5° lock in slow hairpins, calmer & rock-stable at 300+ km/h
+    const speedNormSteer = clamp((Math.abs(this.vf) - 22) / 68, 0, 1);
+    const minHighSpeedScale = this.settings.steeringAssist ? 0.44 : 0.58;
+    const speedSteerScale = 1 - speedNormSteer * (1 - minHighSpeedScale);
+    const baseSteerRad = clamp(assistedSteer, -1, 1) * this.maxRoadSteerRad * speedSteerScale;
     const ackermannBoost = 1.08;
     const steerFLBase = baseSteerRad < 0 ? baseSteerRad * ackermannBoost : baseSteerRad;
     const steerFRBase = baseSteerRad > 0 ? baseSteerRad * ackermannBoost : baseSteerRad;
@@ -805,13 +817,13 @@ export class F1Physics {
       const damageRollMul = wheelDetached ? 22 : 1 + 3.5 * suspDamage[i];
       // Wet track: 0.77x on asphalt, 0.62x on slippery painted kerbs
       const wetMul = wet ? (wSample.onKerb ? 0.62 : 0.77) : 1;
-      const baseMu = 1.88 * wSample.frictionMul * wetMul * damageGripMul * this.telemetry.tires.gripMul[i];
+      const baseMu = 2.02 * wSample.frictionMul * wetMul * damageGripMul * this.telemetry.tires.gripMul[i];
       const loadSens = Math.pow(clamp(loadN / 3500, 0.35, 3.5), -0.11);
       const mu = baseMu * loadSens;
 
       // Combined-slip friction circle
-      const peakKappa = 0.115; // ~11.5% peak longitudinal slip
-      const peakAlpha = ((wet ? 9.3 : 7.8) * Math.PI) / 180; // ~7.8° peak lateral slip angle (+1.5° progressive wet slide)
+      const peakKappa = 0.125; // ~12.5% peak longitudinal slip
+      const peakAlpha = ((wet ? 10.6 : 9.4) * Math.PI) / 180; // progressive, catchable F1 slip angle window
       const sx = slipRatio / peakKappa;
       const sy = Math.tan(clamp(slipAngle, -1.2, 1.2)) / Math.tan(peakAlpha);
       const sMag = Math.hypot(sx, sy);
@@ -906,6 +918,15 @@ export class F1Physics {
 
     // Tire thermal/wear update from this step's slip energy (grip applies next step)
     stepTireThermal(this.telemetry.tires, dt, this.telemetry.wheels, Math.hypot(this.vf, this.vr));
+
+    // Electronic Stability Control (anti-spin yaw damping when TC is active — stops sudden snap-spins)
+    if (this.settings.tractionControl !== 'off' && this.vf > 10 && !damage.terminalCrash) {
+      const escGain = this.settings.tractionControl === 'full' ? 1.0 : 0.5;
+      const bodySlipAngle = Math.atan2(this.vr, Math.max(this.vf, 8));
+      // Dampen excessive sideways slide & counter-damp runaway yaw velocity
+      sumForceRight -= this.vr * (2400 * escGain);
+      sumYawTorque -= (this.yawRate * 950 + bodySlipAngle * 2600) * escGain;
+    }
 
     // Asymmetric aerodynamic & damaged bodywork drag pull when missing a wing, sidepod, or wheel
     const asymLeft =

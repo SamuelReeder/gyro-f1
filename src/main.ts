@@ -1118,6 +1118,7 @@ function applyAssistPreset(preset: AssistPreset): void {
   if (preset === 'rookie') {
     physics.settings.brakingAssist = 'low';
     physics.settings.tractionControl = 'full';
+    physics.settings.damageMode = 'reduced';
     setSteerAssist.checked = true;
     setRacingLine.checked = true;
     setAbs.checked = true;
@@ -1125,6 +1126,7 @@ function applyAssistPreset(preset: AssistPreset): void {
   } else if (preset === 'sport') {
     physics.settings.brakingAssist = 'off';
     physics.settings.tractionControl = 'med';
+    physics.settings.damageMode = 'sim';
     setSteerAssist.checked = false;
     setRacingLine.checked = true;
     setAbs.checked = true;
@@ -1132,6 +1134,7 @@ function applyAssistPreset(preset: AssistPreset): void {
   } else {
     physics.settings.brakingAssist = 'off';
     physics.settings.tractionControl = 'off';
+    physics.settings.damageMode = 'sim';
     setSteerAssist.checked = false;
     setRacingLine.checked = false;
     setAbs.checked = false;

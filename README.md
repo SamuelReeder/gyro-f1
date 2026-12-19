@@ -1,6 +1,6 @@
 <div align="center">
 
-# APEX 180 — F1 Gyro Sim
+# GYRO F1
 
 **A browser-based 3D Formula 1 simulator where your phone becomes a real F1 steering wheel.**  
 Horizon-locked cockpit & T-Cam POV · 240 Hz physics · 6 real F1 circuits · zero app install.
