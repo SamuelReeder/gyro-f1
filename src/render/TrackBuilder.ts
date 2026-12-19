@@ -803,6 +803,7 @@ function createBarrierTexture(trackName: string): THREE.CanvasTexture {
   ctx.fillText('P-ZERO', 899, 92);
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false; // barrier wall UVs run v = 0 at the top rail
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;

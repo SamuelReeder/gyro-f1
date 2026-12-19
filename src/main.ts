@@ -430,6 +430,7 @@ const CAMERA_LABELS: Record<ExtendedCameraMode, string> = {
 function onCameraModeChanged(): void {
   const mode = cameraDirector.mode;
   cockpit.setCameraMode(cameraDirector.getCockpitVisibilityMode());
+  hudRoot.classList.toggle('cockpit-view', mode === 'cockpit');
   btnCam.title = `Camera: ${CAMERA_LABELS[mode]}`;
   setActiveButton('camMode', mode);
   if (running) showToast(CAMERA_LABELS[mode]);
