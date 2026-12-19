@@ -12,11 +12,24 @@ import { ReplayFrame, ReplaySystem } from './render/ReplaySystem';
 import { VisorInput, VisorOverlay } from './render/VisorOverlay';
 import { RainManager } from './render/RainManager';
 import { VFXManager } from './render/VFXManager';
+import { DestructionPhysics } from './render/DestructionPhysics';
 import { AtmosphereManager, TimeOfDay } from './render/AtmosphereManager';
 import { GhostCar } from './sim/GhostCar';
 import { TrackMinimap } from './ui/Minimap';
 import { SectorStatus, TelemetryTracker } from './ui/TelemetryHistory';
-import { AICarManager, AIDot } from './sim/AICars';
+import { AICarManager, AIDot, AIRaceSnapshot, GRID_PLAYER_SLOT, gridSlotLateral } from './sim/AICars';
+import { GameMode, LapEvent, PlayerSample, RaceDirector, RaceResult, RaceStanding } from './sim/RaceDirector';
+import {
+  getLevelProgress,
+  LevelProgress,
+  MEDAL_COLORS,
+  PRESTIGE_LIVERIES,
+  ProgressionSystem,
+  RewardResult,
+  RewardToast,
+  RewardToastKind,
+  STARTER_LIVERIES,
+} from './sim/ProgressionSystem';
 import type { TireCompound } from './sim/TireERSModel';
 
 type PedalMode = 'brake-tilt' | 'two-way' | 'sliders';
@@ -24,6 +37,11 @@ type AssistPreset = 'rookie' | 'sport' | 'sim';
 
 // Declare top-level runtime state BEFORE any setup helpers reference it (prevents ES Module TDZ ReferenceError!)
 let running = false;
+/** driving -> (checkered flag) finishing: short slow-motion roll-out -> result: sim frozen behind the podium card */
+type SessionStage = 'driving' | 'finishing' | 'result';
+let stage: SessionStage = 'driving';
+let gameMode: GameMode = 'gp';
+const GP_LAPS = 3;
 
 // Surface any unexpected runtime error cleanly on mobile/iPad instead of failing silently to a black screen
 window.addEventListener('error', (ev) => {
@@ -98,6 +116,9 @@ scene.add(cockpit.smokeGroup);
 const vfx = new VFXManager();
 scene.add(vfx.group);
 
+const destruction = new DestructionPhysics(cockpit.getPrimaryColorHex());
+scene.add(destruction.group);
+
 const rain = new RainManager();
 scene.add(rain.group);
 
@@ -111,6 +132,9 @@ scene.add(aiCars.group);
 const gyro = new GyroController();
 const gamepad = new GamepadController();
 const audio = new F1Audio();
+
+const progression = new ProgressionSystem();
+const raceDirector = new RaceDirector();
 
 const telemetryTracker = new TelemetryTracker();
 telemetryTracker.resetForTrack(activeTrackId);
@@ -146,6 +170,10 @@ const settingsDrawer = document.getElementById('settings-drawer')!;
 
 const elTrackName = document.getElementById('hud-track-name')!;
 const elCorner = document.getElementById('hud-corner')!;
+const elPosition = document.getElementById('hud-position')!;
+const elNextMedal = document.getElementById('hud-next-medal')!;
+const elStandings = document.getElementById('hud-standings')!;
+const resultOverlay = document.getElementById('race-result-overlay')!;
 const elLap = document.getElementById('hud-lap')!;
 const elLapTime = document.getElementById('hud-laptime')!;
 const elBestWrap = document.getElementById('hud-best-wrap')!;
@@ -184,16 +212,68 @@ const paddleRight = document.getElementById('paddle-right')!;
 const paddleFlashL = document.getElementById('paddle-flash-l')!;
 const paddleFlashR = document.getElementById('paddle-flash-r')!;
 
+// One pill shows everything, so toasts can never overlap. Driving messages appear at once; career rewards queue up
+// behind each other, and a reward cut off by a driving message goes back to the front of the queue.
+const STATUS_TOAST_MS = 1900;
+const REWARD_TOAST_MS = 2100;
+const REWARD_TOAST_BUSY_MS = 1400; // more rewards are waiting
+const TOAST_GAP_MS = 200; // fade-out
+const rewardQueue: RewardToast[] = [];
+let activeReward: RewardToast | null = null;
 let toastTimeout: number | undefined;
-function showToast(msg: string): void {
-  hudToast.textContent = msg;
+
+function presentToast(parts: Array<string | HTMLElement>, accent: string | null, ms: number): void {
+  hudToast.replaceChildren(...parts);
+  hudToast.classList.toggle('reward', accent !== null);
+  hudToast.style.setProperty('--toast-accent', accent ?? 'transparent');
   hudToast.classList.add('visible');
-  if (toastTimeout) window.clearTimeout(toastTimeout);
-  toastTimeout = window.setTimeout(() => hudToast.classList.remove('visible'), 1900);
+  window.clearTimeout(toastTimeout);
+  toastTimeout = window.setTimeout(() => {
+    activeReward = null;
+    hudToast.classList.remove('visible');
+    toastTimeout = window.setTimeout(showNextReward, TOAST_GAP_MS);
+  }, ms);
+}
+
+function showToast(msg: string): void {
+  if (activeReward) rewardQueue.unshift(activeReward);
+  activeReward = null;
+  presentToast([msg], null, STATUS_TOAST_MS);
+}
+
+function showNextReward(): void {
+  toastTimeout = undefined;
+  const reward = rewardQueue.shift();
+  if (!reward) return;
+  activeReward = reward;
+  const parts: Array<string | HTMLElement> = [`${reward.title} · ${reward.detail}`.toUpperCase()];
+  if (reward.xp > 0) {
+    const xp = document.createElement('b');
+    xp.textContent = `(+${reward.xp} XP)`;
+    parts.push(xp);
+  }
+  presentToast(parts, reward.colorHex, rewardQueue.length > 0 ? REWARD_TOAST_BUSY_MS : REWARD_TOAST_MS);
+}
+
+function queueRewards(toasts: readonly RewardToast[]): void {
+  for (const toast of toasts) {
+    // A pass is only news while it is happening, so it jumps the queue
+    if (toast.kind === 'overtake') rewardQueue.unshift(toast);
+    else rewardQueue.push(toast);
+  }
+  if (toastTimeout === undefined) showNextReward();
+}
+
+function clearToasts(): void {
+  rewardQueue.length = 0;
+  activeReward = null;
+  window.clearTimeout(toastTimeout);
+  toastTimeout = undefined;
+  hudToast.classList.remove('visible');
 }
 
 /** Highlights the buttons whose `data-*` value matches, across both the Launch sheet and the Pit Wall. */
-function setActiveButton(key: 'camMode' | 'track' | 'weather' | 'livery' | 'aero', value: string): void {
+function setActiveButton(key: 'camMode' | 'track' | 'weather' | 'livery' | 'aero' | 'mode', value: string): void {
   const attr = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
   document.querySelectorAll<HTMLButtonElement>(`button[data-${attr}]`).forEach((b) => {
     b.classList.toggle('active', b.dataset[key] === value);
@@ -375,12 +455,85 @@ updateCameraProjection();
 window.addEventListener('resize', updateCameraProjection);
 window.addEventListener('orientationchange', () => setTimeout(updateCameraProjection, 80));
 
+// --- Career: header bar, circuit medals, livery locks & session reward tally ---
+const TRACK_ORDER = Object.keys(TRACK_DEFINITIONS) as TrackId[];
+const elCareerRank = document.getElementById('career-rank')!;
+const elCareerLevel = document.getElementById('career-level')!;
+const elCareerXp = document.getElementById('career-xp')!;
+const elCareerXpFill = document.getElementById('career-xp-fill') as HTMLDivElement;
+const elCareerMedals = document.getElementById('career-medals')!;
+const elCareerWins = document.getElementById('career-wins')!;
+const elCareerCredits = document.getElementById('career-credits')!;
+
+/** Everything earned since the lights went out, for the podium card. */
+const TALLY_KINDS: readonly RewardToastKind[] = ['medal', 'rank', 'achievement', 'livery']; // the XP bar shows the level
+const sessionTally = { xp: 0, credits: 0, unlocks: [] as RewardToast[], startXp: progression.profile.xp };
+
+const trackMedalDots = Array.from(document.querySelectorAll<HTMLButtonElement>('.track-btn')).map((btn) => {
+  const dot = document.createElement('i');
+  btn.appendChild(dot);
+  return { dot, trackId: btn.dataset.track as TrackId };
+});
+
+function formatXp({ xpIntoLevel, xpForLevel }: LevelProgress): string {
+  return xpForLevel > 0 ? `${xpIntoLevel} / ${xpForLevel} XP` : 'MAX LEVEL';
+}
+
+function refreshCareerUi(): void {
+  const { profile, rankInfo, levelProgress, medalCount } = progression;
+  elCareerRank.textContent = rankInfo.rank;
+  elCareerRank.style.setProperty('--rank', rankInfo.colorHex);
+  elCareerLevel.textContent = `LVL ${profile.level}`;
+  elCareerXp.title = formatXp(levelProgress);
+  elCareerXpFill.style.width = `${(levelProgress.fraction * 100).toFixed(1)}%`;
+  const circuitsWon = TRACK_ORDER.filter((id) => profile.trackMedals[id] !== 'none').length;
+  elCareerMedals.querySelector('b')!.textContent = `${circuitsWon}/${TRACK_ORDER.length}`;
+  elCareerMedals.title = `Circuits with a medal · ${medalCount} medals in total (gold counts as bronze + silver + gold)`;
+  elCareerWins.querySelector('b')!.textContent = String(TRACK_ORDER.reduce((sum, id) => sum + profile.gpWins[id], 0));
+  elCareerCredits.querySelector('b')!.textContent = profile.credits.toLocaleString('en-US');
+
+  for (const { dot, trackId } of trackMedalDots) {
+    const medal = profile.trackMedals[trackId];
+    dot.className = `medal-dot ${medal}`;
+    dot.title = medal === 'none' ? 'No medal yet' : `${medal} medal`;
+  }
+  for (const { id, costCredits } of PRESTIGE_LIVERIES) {
+    const locked = !progression.isLiveryUnlocked(id);
+    document.querySelectorAll<HTMLButtonElement>(`button[data-livery="${id}"]`).forEach((btn) => {
+      btn.classList.toggle('locked', locked);
+      btn.querySelector('.livery-lock')!.textContent = locked ? `🔒 ${costCredits} CR` : '';
+    });
+  }
+}
+
+/** Single entry point for every progression result: tally, career header and (unless the podium card is due) toasts. */
+function applyReward(result: RewardResult): void {
+  if (result.toasts.length === 0) return;
+  sessionTally.xp += result.xpGained;
+  sessionTally.credits += result.creditsGained;
+  sessionTally.unlocks.push(...result.toasts.filter((t) => TALLY_KINDS.includes(t.kind)));
+  refreshCareerUi();
+  if (stage === 'driving') queueRewards(result.toasts);
+}
+
+refreshCareerUi();
+
 // --- Lap Timing & Track Switching ---
 let lapNumber = 1;
 let lapTimeSec = 0;
-let bestLapSec: number | null = null;
-let prevProgress = 0;
-let passedHalfway = false;
+
+/** Career best beside the lap time and, in Time Attack, the next medal worth chasing. */
+function refreshLapTargets(): void {
+  const best = progression.profile.trackBestLaps[activeTrackId];
+  elBestWrap.classList.toggle('hidden', best === null);
+  if (best !== null) elBest.textContent = formatLapTime(best);
+  const next = gameMode === 'time-attack' ? progression.getNextMedalTarget(activeTrackId) : null;
+  elNextMedal.classList.toggle('hidden', next === null);
+  if (next) {
+    elNextMedal.textContent = `NEXT: ${next.tier.toUpperCase()} ${formatLapTime(next.targetSec)}`;
+    elNextMedal.style.color = next.colorHex;
+  }
+}
 
 function formatLapTime(sec: number): string {
   const mins = Math.floor(sec / 60);
@@ -426,21 +579,15 @@ function switchTrack(trackId: TrackId): void {
   aiCars.setCircuit(circuit);
   minimap.setCircuit(circuit);
   ghost.loadForTrack(trackId);
-  vfx.clearSkids();
   telemetryTracker.resetForTrack(trackId);
   renderLapHistory();
   hideSectorSplit();
   applyWetTarmac();
 
-  physicsAccum = 0;
   inTunnel = false;
-  lapNumber = 1;
-  lapTimeSec = 0;
-  bestLapSec = null;
-  passedHalfway = false;
-  prevProgress = 0;
-  elBestWrap.classList.add('hidden');
+  debrisGroundCache.clear();
   elTrackName.textContent = circuit.def.name;
+  resetSession();
 
   setActiveButton('track', trackId);
   showToast(`LOADED ${circuit.def.name} (${circuit.def.country})`.toUpperCase());
@@ -449,13 +596,16 @@ function switchTrack(trackId: TrackId): void {
 document.querySelectorAll<HTMLButtonElement>('.track-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const id = btn.dataset.track;
-    if (isTrackId(id)) switchTrack(id);
+    if (!isTrackId(id) || id === activeTrackId) return;
+    switchTrack(id);
+    if (running) startSession(); // from the Pit Wall: line up again under the lights at the new circuit
   });
 });
 setActiveButton('track', activeTrackId);
 
 // --- Wet Weather (physics grip + rain/spray VFX + overcast light + glossy tarmac) ---
 const WET_SKY_TINT = 0xa08c7c; // warm multiply greys out the blue sky
+const WET_FLOODLIGHT_MIN = 0.3; // circuits switch their lights on under a storm deck
 let inTunnel = false;
 
 /** The road ribbon is the only roughness-mapped surface TrackBuilder creates. */
@@ -480,11 +630,23 @@ function applyAtmosphere(mode: TimeOfDay): void {
   (atmosphere.skyDome.material as THREE.MeshBasicMaterial).color.set(WET_SKY_TINT);
   sunLight.intensity *= 0.4;
   hemiLight.intensity *= 0.85;
+  // Drives TrackBuilder's floodlight cones, lamp glows and lit windows (LED marshal panels animate by themselves)
+  scene.userData.floodlightLevel = Math.max(Number(scene.userData.floodlightLevel ?? 0), WET_FLOODLIGHT_MIN);
   if (scene.fog instanceof THREE.FogExp2) {
     scene.fog.density *= 1.7;
     scene.fog.color.multiplyScalar(0.72);
   }
 }
+
+/** Sidewall stripe on torn-off wheels matches the fitted tires. */
+const TIRE_STRIPE_HEX: Record<TireCompound, number> = { soft: 0xe5192b, medium: 0xfacc15, hard: 0xf2f4f7 };
+const INTER_STRIPE_HEX = 0x22c55e;
+
+function syncDebrisTireColor(): void {
+  const { weather, tireCompound } = physics.settings;
+  destruction.setTireCompoundColor(weather === 'wet' ? INTER_STRIPE_HEX : TIRE_STRIPE_HEX[tireCompound]);
+}
+syncDebrisTireColor();
 
 /** No rain falls under the Monaco tunnel roof. */
 function syncRain(): void {
@@ -497,6 +659,8 @@ function setWeather(mode: WeatherMode): void {
   physics.settings.weather = mode;
   // F1Cockpit (green Inter sidewalls) and F1Audio (spray hiss) read it from telemetry; publish now, even if paused
   physics.telemetry.weather = mode;
+  raceDirector.setWeather(mode);
+  syncDebrisTireColor();
   applyAtmosphere(atmosphere.currentMode);
   applyWetTarmac();
   syncRain();
@@ -511,15 +675,16 @@ document.querySelectorAll<HTMLButtonElement>('button[data-weather]').forEach((bt
   });
 });
 
-// --- Team Livery (persisted) ---
+// --- Team Livery (persisted; prestige liveries are unlocked with credits, medals or a GP win) ---
 const LIVERY_STORAGE_KEY = 'f1gyro.livery.v1';
 
 function isLivery(v: unknown): v is TeamLivery {
-  return v === 'scuderia' || v === 'papaya' || v === 'silver' || v === 'bull';
+  return STARTER_LIVERIES.some((id) => id === v) || PRESTIGE_LIVERIES.some((l) => l.id === v);
 }
 
 function setLivery(livery: TeamLivery): void {
   cockpit.setLivery(livery);
+  destruction.setLiveryColor(cockpit.getPrimaryColorHex());
   setActiveButton('livery', livery);
   try {
     localStorage.setItem(LIVERY_STORAGE_KEY, livery);
@@ -528,15 +693,31 @@ function setLivery(livery: TeamLivery): void {
   }
 }
 
+/** Owned liveries are fitted; locked ones are bought (and fitted) when affordable, otherwise the toast says what is missing. */
+function pickLivery(id: TeamLivery): void {
+  if (!progression.isLiveryUnlocked(id)) {
+    const result = progression.unlockLivery(id);
+    const livery = PRESTIGE_LIVERIES.find((l) => l.id === id);
+    if (livery && !progression.isLiveryUnlocked(id)) {
+      const ways = [`${livery.costCredits} CR`, `${livery.medalsRequired} MEDALS`];
+      if (livery.gpWinUnlocks) ways.push('A GP WIN');
+      showToast(`NEED ${ways.join(' OR ')}`);
+      return;
+    }
+    applyReward(result);
+  }
+  setLivery(id);
+}
+
 document.querySelectorAll<HTMLButtonElement>('button[data-livery]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    if (isLivery(btn.dataset.livery)) setLivery(btn.dataset.livery);
+    if (isLivery(btn.dataset.livery)) pickLivery(btn.dataset.livery);
   });
 });
 
 try {
   const saved = localStorage.getItem(LIVERY_STORAGE_KEY);
-  if (isLivery(saved)) setLivery(saved);
+  if (isLivery(saved) && progression.isLiveryUnlocked(saved)) setLivery(saved);
 } catch {
   // Storage blocked: keep the default livery
 }
@@ -762,16 +943,32 @@ window.addEventListener('keydown', (e) => {
 });
 
 function isDriving(): boolean {
-  return running && settingsDrawer.classList.contains('drawer-hidden');
+  return running && stage !== 'result' && settingsDrawer.classList.contains('drawer-hidden');
+}
+
+/** Clears everything a crash leaves behind. */
+function clearCrashState(): void {
+  destruction.reset();
+  wreckRecorded = false;
+}
+
+function repairCar(msg: string): void {
+  physics.resetToNearestTrack();
+  clearCrashState();
+  showToast(msg);
 }
 
 gyro.onShiftUp = triggerShiftUp;
 gyro.onShiftDown = triggerShiftDown;
 gyro.onDrsToggle = () => physics.toggleDrs();
-gyro.onResetCar = () => {
-  physics.resetToNearestTrack();
-  showToast('RESET ON TRACK');
+const resetCar = (): void => {
+  if (isDriving() && !replay.isActive()) repairCar('RESET ON TRACK');
 };
+// GyroController's own reset key is R, which opens the TV replay: resetting there would repair and move the car
+// every time a race is replayed, so the keyboard reset lives on T instead
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyT' && !e.repeat) resetCar();
+});
 
 // --- Bluetooth Gamepad (buttons only act while driving; sticks & triggers are blended in animate()) ---
 const whenDriving = (fn: () => void) => () => {
@@ -782,7 +979,7 @@ gamepad.onShiftDown = whenDriving(triggerShiftDown);
 gamepad.onDrsToggle = whenDriving(() => physics.toggleDrs());
 gamepad.onErsToggle = whenDriving(toggleErs);
 gamepad.onCameraToggle = whenDriving(cycleCamera);
-gamepad.onResetCar = whenDriving(() => gyro.onResetCar?.());
+gamepad.onResetCar = resetCar;
 
 interface DriveInput {
   steer: number;
@@ -884,6 +1081,9 @@ function syncSegButtons(): void {
   });
 }
 
+/** Engine silenced while nothing is being driven (podium card, paddock); the Sound switch still has the last word. */
+let audioParked = false;
+
 function syncSettingsFromDrawer(): void {
   gyro.settings.maxLockDeg = Number(rngLock.value);
   gyro.settings.pedalPitchRangeDeg = Number(rngPitch.value);
@@ -896,9 +1096,12 @@ function syncSettingsFromDrawer(): void {
 
   builtTrack.racingLineMesh.visible = setRacingLine.checked;
   cockpit.setHaloVisible(setHalo.checked);
-  audio.setEnabled(setAudio.checked);
-  ghost.enabled = setGhost.checked;
-  aiCars.enabled = setAi.checked;
+  audio.setEnabled(setAudio.checked && !audioParked);
+  // The PB ghost is a hotlapping aid: in a Grand Prix it would be a sixth car with no position
+  ghost.enabled = setGhost.checked && gameMode === 'time-attack';
+  // A Grand Prix needs its rivals, so the traffic switch only applies to Time Attack
+  aiCars.enabled = setAi.checked || gameMode === 'gp';
+  setAi.disabled = gameMode === 'gp';
   elMinimap.classList.toggle('hidden', !setMinimap.checked);
 
   valLock.textContent = `${rngLock.value}° → 180°`;
@@ -988,6 +1191,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-tire]').forEach((btn) => {
     const c = btn.dataset.tire as TireCompound;
     if (c === 'soft' || c === 'medium' || c === 'hard') {
       physics.setTireCompound(c);
+      syncDebrisTireColor();
       syncSegButtons();
       if (running) showToast(`FRESH ${c.toUpperCase()} PIRELLIS FITTED`);
     }
@@ -1049,6 +1253,8 @@ function lightsOut(): void {
   startLightsActive = false;
   setStartLightsLit(0);
   audio.playStartBeep(true);
+  raceDirector.lightsOut();
+  if (gameMode === 'gp') aiCars.launch();
   elStartLights.classList.add('go');
   startLightsHideTimeout = window.setTimeout(() => elStartLights.classList.add('hidden'), 650);
 }
@@ -1073,16 +1279,111 @@ elStartLights.addEventListener('pointerdown', (e) => {
   lightsOut();
 });
 
-function enterDrivingMode(): void {
+// --- Session Flow: Launch -> Lights Out -> Race / Hotlaps -> Podium Card -> Race Again | Next Circuit | Paddock ---
+const elLaunchLabel = document.getElementById('launch-label')!;
+
+/** Puts everyone back on the grid with fresh clocks; used for every launch, restart, circuit and mode change. */
+function resetSession(): void {
+  const isGp = gameMode === 'gp';
+  physics.resetToStart();
+  if (isGp) {
+    // resetToStart() parks on the centreline; a zero-speed push slides the car across into the painted P6 box
+    const { right } = physics.telemetry.trackSample;
+    const lateral = gridSlotLateral(GRID_PLAYER_SLOT);
+    physics.applyExternalCollision(right.x * lateral, right.z * lateral, right.x, right.z, 0, 0, 0, 0);
+  }
+  // Publish the standstill now: AICars would take last session's speed as the player pulling away
+  physics.step(PHYSICS_DT, 0, 0, 1);
+  physicsAccum = 0;
+  timeScale = 1;
+  playerVx = 0;
+  playerVz = 0;
+
+  aiCars.setGridStart(isGp);
+  if (!isGp) aiCars.resetGrid(); // setGridStart(false) leaves the cars where they are
+  raceDirector.start({
+    mode: gameMode,
+    trackId: activeTrackId,
+    lapLengthM: circuit.totalLength,
+    weather: physics.settings.weather,
+    totalLaps: GP_LAPS,
+    rivals: aiCars.getRaceSnapshot().map(({ code, name, colorHex }) => ({ code, name, colorHex: cssHex(colorHex) })),
+  });
+
+  clearCrashState();
+  vfx.clearSkids();
+  replay.clear();
+  visor.reset();
+  lapNumber = 1;
+  lapTimeSec = 0;
+  stage = 'driving';
+  finishT = 0;
+  Object.assign(sessionTally, { xp: 0, credits: 0, unlocks: [], startXp: progression.profile.xp });
+
+  hudRoot.classList.toggle('gp-mode', isGp);
+  elPosition.classList.toggle('hidden', !isGp);
+  elStandings.classList.toggle('hidden', !isGp);
+  refreshLapTargets();
+  updateRace(0); // seat everyone now, so the tower already reads right while the Pit Wall is open
+  towerAge = Infinity; // redraw at once
+}
+
+function startSession(): void {
+  audioParked = false;
+  running = true;
+  resetSession();
   syncSettingsFromDrawer();
   elTrackName.textContent = circuit.def.name;
+  resultOverlay.classList.add('hidden');
   startOverlay.classList.add('hidden');
   hudRoot.classList.remove('hud-hidden');
-  running = true;
   launchRampTimer = 0.85;
   syncTouchPedalVisibility();
   beginStartLights();
 }
+
+function returnToPaddock(): void {
+  running = false;
+  startLightsActive = false;
+  audioParked = true;
+  clearToasts();
+  hideSectorSplit();
+  resetSession();
+  syncSettingsFromDrawer();
+  syncTouchPedalVisibility();
+  settingsDrawer.classList.add('drawer-hidden');
+  resultOverlay.classList.add('hidden');
+  hudRoot.classList.add('hud-hidden');
+  startOverlay.classList.remove('hidden');
+}
+
+function setGameMode(mode: GameMode): void {
+  if (mode === gameMode) return;
+  gameMode = mode;
+  setActiveButton('mode', mode);
+  elLaunchLabel.textContent = mode === 'gp' ? 'LAUNCH GRAND PRIX' : 'LAUNCH TIME ATTACK';
+  resetSession();
+  syncSettingsFromDrawer();
+}
+
+document.querySelectorAll<HTMLButtonElement>('button[data-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.mode;
+    if (mode === 'gp' || mode === 'time-attack') setGameMode(mode);
+  });
+});
+
+document.getElementById('btn-paddock')!.addEventListener('click', returnToPaddock);
+document.getElementById('btn-result-paddock')!.addEventListener('click', returnToPaddock);
+document.getElementById('btn-race-again')!.addEventListener('click', () => {
+  audio.ensureResumed();
+  startSession();
+});
+document.getElementById('btn-next-circuit')!.addEventListener('click', () => {
+  audio.ensureResumed();
+  switchTrack(nextTrackId());
+  startSession();
+});
 
 // CRITICAL FOR iOS SAFARI AUDIO: Unlock AudioContext SYNCHRONOUSLY BEFORE any `await`!
 document.getElementById('btn-start-gyro')!.addEventListener('click', async () => {
@@ -1094,7 +1395,7 @@ document.getElementById('btn-start-gyro')!.addEventListener('click', async () =>
     return;
   }
   audio.ensureResumed();
-  enterDrivingMode();
+  startSession();
   showToast(
     pedalMode === 'brake-tilt'
       ? 'RELAXED = FULL GAS · TILT BACK = FEATHER → BRAKE'
@@ -1107,8 +1408,8 @@ document.getElementById('btn-start-gyro')!.addEventListener('click', async () =>
 document.getElementById('btn-start-desktop')!.addEventListener('click', () => {
   audio.unlockAndStart();
   gyro.enableDesktopMode();
-  enterDrivingMode();
-  showToast('DESKTOP: A/D STEER · W/S PEDALS · Q/E SHIFT · F DRS');
+  startSession();
+  showToast('DESKTOP: A/D STEER · W/S PEDALS · Q/E SHIFT · F DRS · T RESET');
 });
 
 document.getElementById('btn-start-flip')!.addEventListener('click', flipLandscape);
@@ -1126,8 +1427,7 @@ document.getElementById('btn-recal')!.addEventListener('click', () => {
 document.getElementById('btn-reset')!.addEventListener('click', () => {
   replay.clear();
   visor.reset();
-  physics.resetToNearestTrack();
-  showToast('RESET ON TRACK');
+  repairCar('RESET ON TRACK');
 });
 
 function syncReplayUi(): void {
@@ -1165,7 +1465,7 @@ btnReplaySpeed.addEventListener('click', () => {
 });
 btnReplayExit.addEventListener('click', exitReplaySession);
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyR' && running && !e.repeat) {
+  if (e.code === 'KeyR' && running && stage === 'driving' && !e.repeat) {
     if (replay.isActive()) exitReplaySession();
     else startReplaySession();
   }
@@ -1173,8 +1473,7 @@ window.addEventListener('keydown', (e) => {
 
 elTerminalPill.addEventListener('click', (e) => {
   e.stopPropagation();
-  physics.resetToNearestTrack();
-  showToast('CAR REPAIRED · RESET ON TRACK');
+  repairCar('CAR REPAIRED · RESET ON TRACK');
 });
 
 document.getElementById('btn-settings')!.addEventListener('click', () => {
@@ -1192,6 +1491,190 @@ document.getElementById('btn-recal-drawer')!.addEventListener('click', () => {
   settingsDrawer.classList.add('drawer-hidden');
   showToast('ZEROED TO LANDSCAPE');
 });
+
+// --- Grand Prix HUD: position pill & live standings mini-tower ---
+const TOWER_ROWS = 4;
+const TOWER_REFRESH_SEC = 0.25; // gaps would be an unreadable blur at frame rate
+const towerRows = Array.from({ length: TOWER_ROWS }, () => {
+  const row = document.createElement('div');
+  const cells = { pos: document.createElement('span'), code: document.createElement('b'), gap: document.createElement('span') };
+  row.append(cells.pos, cells.code, cells.gap);
+  elStandings.appendChild(row);
+  return { row, ...cells };
+});
+let towerAge = Infinity;
+let shownPosition = 0;
+
+function cssHex(hex: number): string {
+  return `#${hex.toString(16).padStart(6, '0')}`;
+}
+
+/** The leader plus the cars around the player: the only gaps that matter at speed. */
+function pickTowerStandings(): ReadonlyArray<Readonly<RaceStanding>> {
+  const all = raceDirector.standings;
+  const me = raceDirector.playerStanding.position - 1;
+  const wanted = me === 0 ? [0, 1, 2] : [0, me - 1, me, me + 1];
+  return all.filter((_, i) => wanted.includes(i));
+}
+
+function updateRaceHud(dt: number): void {
+  const { position } = raceDirector.playerStanding;
+  towerAge += dt;
+  if (position === shownPosition && towerAge < TOWER_REFRESH_SEC) return;
+  towerAge = 0;
+  shownPosition = position;
+  elPosition.textContent = `P${position}/${raceDirector.standings.length}`;
+  elPosition.classList.toggle('leading', position === 1);
+
+  const shown = pickTowerStandings();
+  towerRows.forEach(({ row, pos, code, gap }, i) => {
+    const st = shown[i];
+    row.className = !st ? 'tower-row hidden' : st.isPlayer ? 'tower-row you' : 'tower-row';
+    if (!st) return;
+    row.style.setProperty('--team', st.isPlayer ? cssHex(cockpit.getPrimaryColorHex()) : st.colorHex);
+    pos.textContent = `P${st.position}`;
+    code.textContent = st.code;
+    gap.textContent = raceDirector.phase === 'grid' ? '' : st.position === 1 ? 'LEAD' : `+${st.gapSec.toFixed(1)}s`;
+  });
+}
+
+// --- Race Progress: laps, overtakes & the checkered flag ---
+const NO_RIVALS: AIRaceSnapshot[] = [];
+const FINISH_ROLLOUT_SEC = 1.2;
+let finishT = 0;
+const playerSample: PlayerSample = { progress: 0, offTrack: false, damaged: false };
+
+function handleLapCompleted(lap: LapEvent): void {
+  ghost.onLapCompleted(lap.lapTimeSec, lap.isBest, activeTrackId);
+  completeTrackedLap(lap.lap, lap.lapTimeSec);
+  applyReward(progression.recordLapCompleted(lap));
+  lapNumber = lap.lap + 1;
+  refreshLapTargets();
+}
+
+/** One RaceDirector tick; it owns the lap clock in both modes, so the HUD, ghost and rewards always agree. */
+function updateRace(dt: number): void {
+  const tel = physics.telemetry;
+  const onTrack = raceDirector.phase === 'racing';
+  if (onTrack) {
+    lapTimeSec += dt;
+    ghost.recordSample(lapTimeSec, tel);
+    const split = telemetryTracker.update(
+      tel.trackSample.sector,
+      lapTimeSec,
+      tel.speedKmh,
+      Math.hypot(tel.gLat, tel.gLong),
+      tel.offTrack
+    );
+    if (split) showSectorSplit(split.sector, split.timeSec, split.status, split.deltaSec);
+    applyReward(progression.recordSpeedSample(tel.speedKmh));
+  }
+
+  playerSample.progress = tel.trackSample.progress;
+  playerSample.offTrack = tel.offTrack;
+  playerSample.damaged = tel.damage.overall >= 0.05;
+  const { overtakes, lapCompleted, raceFinished } = raceDirector.update(
+    dt,
+    playerSample,
+    gameMode === 'gp' ? aiCars.getRaceSnapshot() : NO_RIVALS
+  );
+  // From here on rewards belong on the podium card, not in toasts
+  if (raceFinished) stage = 'finishing';
+
+  for (const pass of overtakes) {
+    const result = progression.recordOvertake(pass);
+    applyReward({
+      ...result,
+      toasts: result.toasts.map((t) => (t.kind === 'overtake' ? { ...t, detail: `P${pass.newPos}` } : t)),
+    });
+  }
+  if (lapCompleted) handleLapCompleted(lapCompleted);
+  if (onTrack && !raceFinished) lapTimeSec = raceDirector.currentLapSec;
+  if (raceFinished) {
+    lapNumber = GP_LAPS;
+    applyReward(progression.recordRaceFinished(raceFinished));
+    clearToasts();
+    showToast(`CHECKERED FLAG · P${raceFinished.finishPos}`);
+  }
+}
+
+// --- Podium Card ---
+function nextTrackId(): TrackId {
+  return TRACK_ORDER[(TRACK_ORDER.indexOf(activeTrackId) + 1) % TRACK_ORDER.length];
+}
+
+function setText(id: string, text: string): HTMLElement {
+  const el = document.getElementById(id)!;
+  el.textContent = text;
+  return el;
+}
+
+function standingRow(st: RaceStanding, leaderTimeSec: number): HTMLElement {
+  const row = document.createElement('div');
+  row.className = st.isPlayer ? 'result-row you' : 'result-row';
+  row.style.setProperty('--team', st.isPlayer ? cssHex(cockpit.getPrimaryColorHex()) : st.colorHex);
+  const name = st.isPlayer ? 'YOU' : st.name;
+  const gap = st.position === 1 ? formatLapTime(leaderTimeSec) : `+${st.gapSec.toFixed(2)}s`;
+  for (const text of [`P${st.position}`, name, gap]) row.appendChild(document.createElement('span')).textContent = text;
+  return row;
+}
+
+function showRaceResult(result: RaceResult): void {
+  const { finishPos, standings } = result;
+  stage = 'result';
+  audioParked = true;
+  syncSettingsFromDrawer();
+  clearToasts();
+  hideSectorSplit();
+
+  const headline = setText(
+    'result-headline',
+    result.isWin ? 'P1 · GRAND PRIX VICTORY!' : result.isPodium ? `P${finishPos} · PODIUM!` : `P${finishPos} · FINISHED`
+  );
+  headline.style.color = result.isWin
+    ? MEDAL_COLORS.gold
+    : finishPos === 2
+      ? MEDAL_COLORS.silver
+      : finishPos === 3
+        ? MEDAL_COLORS.bronze
+        : '';
+  setText('result-circuit', `${circuit.def.name} · ${circuit.def.country}`.toUpperCase());
+  setText('result-time', formatLapTime(result.totalTimeSec));
+  setText('result-best', formatLapTime(result.bestLapSec));
+  setText('result-overtakes', String(result.overtakes));
+  setText('result-clean', result.cleanRace ? 'CLEAN RACE' : 'CONTACT / OFFS').classList.toggle('clean', result.cleanRace);
+  setText('result-next-name', TRACK_DEFINITIONS[nextTrackId()].name.toUpperCase());
+
+  const player = standings.find((st) => st.isPlayer)!;
+  const leaderTimeSec = result.totalTimeSec - player.gapSec;
+  document.getElementById('result-standings')!.replaceChildren(...standings.map((st) => standingRow(st, leaderTimeSec)));
+
+  const { levelProgress, rankInfo } = progression;
+  setText('result-xp', `+${sessionTally.xp} XP`);
+  setText('result-credits', `+${sessionTally.credits} CR`);
+  setText('result-level', `LVL ${levelProgress.level} · ${rankInfo.rank}`);
+  setText('result-level-xp', formatXp(levelProgress));
+  document.getElementById('result-unlocks')!.replaceChildren(
+    ...sessionTally.unlocks.map((unlock) => {
+      const chip = document.createElement('span');
+      chip.className = 'unlock-chip';
+      chip.style.setProperty('--chip', unlock.colorHex);
+      chip.textContent = unlock.title;
+      chip.title = unlock.detail;
+      return chip;
+    })
+  );
+
+  // Fill the bar from where the race started (or from empty after a level-up) once the card is on screen
+  const before = getLevelProgress(sessionTally.startXp);
+  const fill = document.getElementById('result-xp-fill') as HTMLDivElement;
+  fill.style.transition = 'none';
+  fill.style.width = `${before.level === levelProgress.level ? before.fraction * 100 : 0}%`;
+  resultOverlay.classList.remove('hidden');
+  void fill.offsetWidth; // commit the starting width before the transition comes back
+  fill.style.transition = '';
+  fill.style.width = `${levelProgress.fraction * 100}%`;
+}
 
 // Initialize default Rookie assists cleanly
 applyAssistPreset('rookie');
@@ -1212,12 +1695,15 @@ const DETACH_TOASTS: Array<[string, string]> = [
   ['suspensionRR', 'SUSPENSION DAMAGED'],
 ];
 
+/** One terminal crash is one career crash, however often the wreck bounces before it is repaired. */
+let wreckRecorded = false;
+
 function processImpact(d: CarDamageState, yaw: number, speedMs: number): void {
   const imp = d.lastImpact;
   if (!imp || imp.id === lastProcessedImpactId) return;
   lastProcessedImpactId = imp.id;
 
-  vfx.triggerCrashBurst({
+  const burst = {
     worldX: imp.worldX,
     worldY: imp.worldY,
     worldZ: imp.worldZ,
@@ -1227,7 +1713,12 @@ function processImpact(d: CarDamageState, yaw: number, speedMs: number): void {
     carVz: -Math.cos(yaw) * speedMs,
     severity: imp.severity,
     detachedParts: imp.detachedParts,
-  });
+  };
+  vfx.triggerCrashBurst(burst);
+  destruction.spawnDetachedParts({ ...burst, carYaw: yaw });
+  raceDirector.reportImpact(imp.severity);
+  applyReward(progression.recordCrash(d.terminalCrash && !wreckRecorded));
+  wreckRecorded ||= d.terminalCrash;
 
   cameraDirector.triggerImpactShake(imp.severity);
   visor.triggerImpact(imp.severity);
@@ -1241,6 +1732,44 @@ function processImpact(d: CarDamageState, yaw: number, speedMs: number): void {
   }
   const hit = DETACH_TOASTS.find(([k]) => parts.includes(k));
   if (hit) showToast(hit[1]);
+}
+
+/** Rival cars shed the same 3D parts and sparks as the player, in their own paint. */
+function processRivalImpacts(): void {
+  for (const ev of aiCars.consumeAIDebrisEvents()) {
+    const burst = {
+      worldX: ev.worldX,
+      worldY: ev.worldY,
+      worldZ: ev.worldZ,
+      normalX: ev.normalX,
+      normalZ: ev.normalZ,
+      carVx: ev.vx,
+      carVz: ev.vz,
+      severity: Math.min(1, 0.4 + 0.15 * ev.parts.length), // the event has no severity: judge it by what broke off
+      detachedParts: ev.parts,
+    };
+    vfx.triggerCrashBurst(burst);
+    destruction.spawnDetachedParts({ ...burst, liveryColor: ev.colorHex });
+  }
+}
+
+// Debris settles on the real road and run-off height. Hundreds of sparks ask every frame, so it is cached per 1.5 m cell.
+const DEBRIS_CELL_M = 1.5;
+const DEBRIS_CACHE_MAX = 6000;
+const debrisGroundCache = new Map<number, number>();
+
+function debrisGroundY(x: number, z: number): number {
+  const ix = Math.round(x / DEBRIS_CELL_M);
+  const iz = Math.round(z / DEBRIS_CELL_M);
+  const key = ix * 100_000 + iz;
+  let y = debrisGroundCache.get(key);
+  if (y === undefined) {
+    if (debrisGroundCache.size >= DEBRIS_CACHE_MAX) debrisGroundCache.clear();
+    // The player's node keeps debris on the right deck of the Suzuka crossover
+    y = circuit.samplePoint(ix * DEBRIS_CELL_M, iz * DEBRIS_CELL_M, physics.telemetry.trackSample.index).height;
+    debrisGroundCache.set(key, y);
+  }
+  return y;
 }
 
 function updateDamageHud(d: CarDamageState): void {
@@ -1326,6 +1855,23 @@ let lastFrameTime = performance.now();
 let physicsAccum = 0;
 const PHYSICS_DT = 1 / 240;
 let prevNearestRivalDist = Infinity;
+
+// --- Time Scale (crash hitstop & checkered-flag roll-out): slows the simulated world, never the renderer ---
+const HITSTOP_SCALE = 0.25;
+let timeScale = 1;
+
+function updateTimeScale(dt: number, simActive: boolean): number {
+  if (stage === 'result') return (timeScale = 0);
+  if (!simActive) return (timeScale = 1);
+  if (stage === 'finishing') {
+    finishT += dt;
+    return (timeScale = Math.max(0, 1 - finishT / FINISH_ROLLOUT_SEC));
+  }
+  // Bites at once, then eases back out
+  if (physics.telemetry.damage.hitstopSec > 0) timeScale = HITSTOP_SCALE;
+  else timeScale = timeScale > 0.99 ? 1 : THREE.MathUtils.damp(timeScale, 1, 14, dt);
+  return timeScale;
+}
 
 const replaySample: ReplayFrame = {
   x: 0,
@@ -1421,11 +1967,18 @@ function animate(now: number): void {
   );
 
   const simActive = isDriving();
+  const simDt = frameDt * updateTimeScale(frameDt, simActive);
+  if (stage === 'finishing') {
+    // Past the flag: off the throttle while the roll-out plays
+    drive.throttle = 0;
+    drive.brake = 0.25;
+    if (finishT >= FINISH_ROLLOUT_SEC && raceDirector.result) showRaceResult(raceDirector.result);
+  }
   if (simActive) {
     updateStartLights(frameDt);
     // Hold smoothly on the grid (full brake, no throttle) while the red lights are on
     const holdOnGrid = startLightsActive;
-    physicsAccum += frameDt;
+    physicsAccum += simDt;
     let substeps = 0;
     while (physicsAccum >= PHYSICS_DT && substeps < 12) {
       const { x: prevX, z: prevZ } = physics.telemetry;
@@ -1441,58 +1994,26 @@ function animate(now: number): void {
     }
   }
 
-  if (simActive && !startLightsActive) {
-    lapTimeSec += frameDt;
-    const tel = physics.telemetry;
-    const prog = tel.trackSample.progress;
-    ghost.recordSample(lapTimeSec, tel);
-    const split = telemetryTracker.update(
-      tel.trackSample.sector,
-      lapTimeSec,
-      tel.speedKmh,
-      Math.hypot(tel.gLat, tel.gLong),
-      tel.offTrack
-    );
-    if (split) showSectorSplit(split.sector, split.timeSec, split.status, split.deltaSec);
-    if (prog > 0.42 && prog < 0.65) {
-      passedHalfway = true;
-    }
-    if (passedHalfway && prevProgress > 0.85 && prog < 0.15) {
-      const isNewBest = bestLapSec === null || lapTimeSec < bestLapSec;
-      ghost.onLapCompleted(lapTimeSec, isNewBest, activeTrackId);
-      completeTrackedLap(lapNumber, lapTimeSec);
-      if (isNewBest) {
-        bestLapSec = lapTimeSec;
-        elBest.textContent = formatLapTime(bestLapSec);
-        elBestWrap.classList.remove('hidden');
-        showToast(`BEST LAP · ${formatLapTime(bestLapSec)}`);
-      } else {
-        showToast(`LAP ${lapNumber} · ${formatLapTime(lapTimeSec)}`);
-      }
-      lapNumber += 1;
-      lapTimeSec = 0;
-      passedHalfway = false;
-    }
-    prevProgress = prog;
-  }
-
   const t = physics.telemetry;
-  const ghostOut = ghost.update(lapTimeSec, t.trackSample.progress);
-  const aiDots: AIDot[] = aiCars.update(simActive ? frameDt : 0, t.x, t.z, t.speedMs);
+  const aiDots: AIDot[] = aiCars.update(simActive ? simDt : 0, t.x, t.z, t.speedMs);
   if (simActive) {
     updateCarInteraction();
     updateRoadRumble();
+    updateRace(simDt);
   }
+  const ghostOut = ghost.update(lapTimeSec, t.trackSample.progress);
 
   // F1Audio reads the tunnel flag off the track sample, but only the Circuit node carries it
   inTunnel = circuit.nodes[t.trackSample.index].isTunnel;
   (t.trackSample as TrackSample & { isTunnel?: boolean }).isTunnel = inTunnel;
   syncRain();
 
-  cockpit.update(t, drive.steer * 180, frameDt, now, ghostOut.deltaSec);
+  cockpit.update(t, drive.steer * 180, simDt, now, ghostOut.deltaSec);
   processImpact(t.damage, t.yaw, t.speedMs);
-  vfx.update(t, frameDt);
-  rain.update(t, running && !simActive ? 0 : frameDt);
+  processRivalImpacts();
+  vfx.update(t, simDt);
+  destruction.update(running && !simActive ? 0 : simDt, t, cockpit.root, debrisGroundY);
+  rain.update(t, running && !simActive ? 0 : simDt);
   builtTrack.updateDynamicRacingLine(t.trackSample.index, t.speedMs);
 
   cameraDirector.update(t, drive.steer, ctrl.horizonRollRad, cockpit.gradePitch, frameDt);
@@ -1512,7 +2033,7 @@ function animate(now: number): void {
     replaySample.drsActive = t.drsActive;
     replaySample.ersActive = t.ers.overtakeActive;
     replaySample.brakeLight = t.brakeApplied > 0.15;
-    replay.record(frameDt, replaySample);
+    replay.record(simDt, replaySample);
   }
 
   // Helmet Visor Raindrops & High-Speed Peripheral Warp
@@ -1540,7 +2061,7 @@ function animate(now: number): void {
     }
     const closingSpeed =
       Number.isFinite(minRivalDist) && Number.isFinite(prevNearestRivalDist)
-        ? (prevNearestRivalDist - minRivalDist) / frameDt
+        ? (prevNearestRivalDist - minRivalDist) / Math.max(simDt, 1e-3)
         : 0;
     prevNearestRivalDist = minRivalDist;
     audio.updateRivalFlyby(minRivalDist, closingSpeed, 0.78);
@@ -1551,7 +2072,8 @@ function animate(now: number): void {
     audio.updateCrowdAmbience(crowdNear, t.speedKmh);
 
     elCorner.textContent = t.trackSample.cornerName;
-    elLap.textContent = String(lapNumber);
+    elLap.textContent = gameMode === 'gp' ? `${Math.min(lapNumber, GP_LAPS)}/${GP_LAPS}` : String(lapNumber);
+    if (gameMode === 'gp') updateRaceHud(frameDt);
     elLapTime.textContent = formatLapTime(lapTimeSec);
     updateDeltaBadge(startLightsActive ? null : ghostOut.deltaSec);
     if (setMinimap.checked) minimap.update(t.x, t.z, t.yaw, ghostOut.ghostPos, aiDots);
@@ -1586,4 +2108,6 @@ function animate(now: number): void {
   renderer.render(scene, camera);
 }
 
+resetSession(); // line the field up behind the launch overlay
+syncSettingsFromDrawer();
 requestAnimationFrame(animate);
