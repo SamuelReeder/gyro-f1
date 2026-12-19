@@ -4,8 +4,10 @@ import {
   DamageMode,
   CarDamageState,
   ImpactEvent,
+  DetachedPartTag,
   createHealthyDamageState,
   applyImpactToDamage,
+  DETACH_THRESHOLD,
   WHEEL_DETACH_THRESHOLD,
 } from './DamageModel';
 import {
@@ -18,7 +20,7 @@ import {
   stepErs,
 } from './TireERSModel';
 
-export type { DamageMode, CarDamageState, ImpactEvent };
+export type { DamageMode, CarDamageState, ImpactEvent, DetachedPartTag };
 export type { TireCompound, TireThermalState, ERSState };
 
 export type TcLevel = 'off' | 'med' | 'full';
@@ -432,7 +434,7 @@ export class F1Physics {
 
     const nF = normalX * -sinY + normalZ * -cosY;
     const nR = normalX * cosY + normalZ * -sinY;
-    const restitution = clamp(0.35 - relSpeedMs * 0.006, 0.1, 0.35);
+    const restitution = clamp(0.4 - relSpeedMs * 0.0055, 0.14, 0.4);
     const invMass = 1 / this.mass;
     const armN = localImpactFwd * nR - localImpactX * nF; // yaw lever (+ = clockwise)
     const jN = ((1 + restitution) * relSpeedMs) / (2 * invMass + (armN * armN) / this.yawInertia);
@@ -440,11 +442,11 @@ export class F1Physics {
     const dvN = Math.max(jN * invMass, relSpeedMs * 0.5);
     this.vf += nF * dvN;
     this.vr += nR * dvN;
-    this.yawRate = clamp(this.yawRate + (armN * jN) / this.yawInertia, -7, 7);
+    this.yawRate = clamp(this.yawRate + ((armN * jN) / this.yawInertia) * 1.15, -9, 9);
     t.speedMs = Math.hypot(this.vf, this.vr);
     t.speedKmh = Math.abs(this.vf) * 3.6;
 
-    applyImpactToDamage(
+    const imp = applyImpactToDamage(
       t.damage,
       this.settings.damageMode,
       relSpeedMs,
@@ -453,6 +455,10 @@ export class F1Physics {
       { x: hitWorldX, y: hitWorldY, z: hitWorldZ },
       { x: normalX, z: normalZ }
     );
+    if (imp && imp.detachedParts.some((p) => p.startsWith('wheel'))) {
+      const spinSign = localImpactX >= 0 ? 1 : -1;
+      this.yawRate = clamp(this.yawRate + spinSign * clamp(relSpeedMs * 0.09, 1.4, 3.2), -9, 9);
+    }
   }
 
   /** Engine torque curve (N·m) for 1.6L V6 Turbo-Hybrid + MGU-K (~1000 hp peak) */
@@ -487,6 +493,11 @@ export class F1Physics {
   public step(dt: number, steerNorm: number, throttleIn: number, brakeIn: number): void {
     const sample = this.circuit.samplePoint(this.x, this.z, this.lastTrackIdx);
     this.lastTrackIdx = sample.index;
+
+    // Decay micro-crunch hitstop timer so severe impacts never lock up physics or rendering
+    if (this.telemetry.damage.hitstopSec > 0) {
+      this.telemetry.damage.hitstopSec = Math.max(0, this.telemetry.damage.hitstopSec - dt);
+    }
 
     // --- Driving Assists (Braking Assist & Steering Assist) ---
     let assistedThrottle = throttleIn;
@@ -604,6 +615,12 @@ export class F1Physics {
       damage.suspensionFR,
       damage.suspensionRL,
       damage.suspensionRR,
+    ];
+    const wheelDetachedFlags: [boolean, boolean, boolean, boolean] = [
+      damage.wheelDetachedFL,
+      damage.wheelDetachedFR,
+      damage.wheelDetachedRL,
+      damage.wheelDetachedRR,
     ];
 
     // Aerodynamic forces
@@ -783,9 +800,9 @@ export class F1Physics {
       // Load-sensitive Pirelli F1 slick friction coefficient
       const loadN = fz[i];
       // Bent suspension loses camber/toe alignment; a torn-off wheel leaves the corner scraping on its upright
-      const wheelDetached = suspDamage[i] >= WHEEL_DETACH_THRESHOLD;
-      const damageGripMul = wheelDetached ? 0.3 : 1 - 0.22 * suspDamage[i];
-      const damageRollMul = wheelDetached ? 14 : 1 + 3 * suspDamage[i];
+      const wheelDetached = wheelDetachedFlags[i] || suspDamage[i] >= WHEEL_DETACH_THRESHOLD;
+      const damageGripMul = wheelDetached ? 0.22 : 1 - 0.25 * suspDamage[i];
+      const damageRollMul = wheelDetached ? 22 : 1 + 3.5 * suspDamage[i];
       // Wet track: 0.77x on asphalt, 0.62x on slippery painted kerbs
       const wetMul = wet ? (wSample.onKerb ? 0.62 : 0.77) : 1;
       const baseMu = 1.88 * wSample.frictionMul * wetMul * damageGripMul * this.telemetry.tires.gripMul[i];
@@ -809,12 +826,19 @@ export class F1Physics {
         fLat = -(sy / sMag) * fTotal;
       }
 
-      // Rolling resistance (much higher off-track in grass/gravel)
+      // Rolling / scraping resistance (massive drag & violent corner pull when a wheel is torn off)
       const rollingRes = (0.015 * wSample.rollingDragMul * damageRollMul) * loadN * Math.tanh(vLong * 2);
       fLong -= rollingRes;
 
+      // Detached corner upright catches tarmac imperfections, adding violent lateral pull/spin
+      if (wheelDetached && Math.abs(vLong) > 3.5) {
+        const cornerSign = wc.x < 0 ? -1 : 1; // -1 = left corner, +1 = right corner
+        const scrapeSnag = cornerSign * clamp(Math.abs(vLong) * 0.04, 0.2, 1.2) * loadN * 0.28;
+        fLat += scrapeSnag;
+      }
+
       // Optional ABS modulation when braking hard (tracks right near peak Pacejka braking slip)
-      let appliedBrakeT = wc.brakeT;
+      let appliedBrakeT = wheelDetached ? 0 : wc.brakeT;
       if (this.settings.abs && appliedBrakeT > 50 && slipRatio < -0.125 && Math.abs(vLong) > 4) {
         const cut = clamp((-slipRatio - 0.125) / 0.11, 0, 0.94);
         appliedBrakeT *= 1 - cut;
@@ -822,16 +846,20 @@ export class F1Physics {
       }
 
       // Integrate wheel angular velocity omega[i]
-      const brakeDir = Math.abs(this.wheelOmega[i]) > 0.25 ? Math.sign(this.wheelOmega[i]) : Math.sign(vLong);
-      const brakeTorqueSigned = -appliedBrakeT * brakeDir;
-      const netWheelTorque = wc.driveT + brakeTorqueSigned - fLong * this.wheelRadius;
-      const nextOmega = this.wheelOmega[i] + (netWheelTorque / this.wheelInertia) * dt;
-
-      // Prevent brake torque from reversing wheel spin past zero
-      if (appliedBrakeT > 10 && Math.sign(nextOmega) !== Math.sign(this.wheelOmega[i]) && Math.abs(vLong) < 1.2) {
-        this.wheelOmega[i] = 0;
+      if (wheelDetached) {
+        this.wheelOmega[i] *= Math.max(0, 1 - dt * 10);
       } else {
-        this.wheelOmega[i] = clamp(nextOmega, -80, 340);
+        const brakeDir = Math.abs(this.wheelOmega[i]) > 0.25 ? Math.sign(this.wheelOmega[i]) : Math.sign(vLong);
+        const brakeTorqueSigned = -appliedBrakeT * brakeDir;
+        const netWheelTorque = wc.driveT + brakeTorqueSigned - fLong * this.wheelRadius;
+        const nextOmega = this.wheelOmega[i] + (netWheelTorque / this.wheelInertia) * dt;
+
+        // Prevent brake torque from reversing wheel spin past zero
+        if (appliedBrakeT > 10 && Math.sign(nextOmega) !== Math.sign(this.wheelOmega[i]) && Math.abs(vLong) < 1.2) {
+          this.wheelOmega[i] = 0;
+        } else {
+          this.wheelOmega[i] = clamp(nextOmega, -80, 340);
+        }
       }
 
       this.wheelSpinAngle[i] += this.wheelOmega[i] * dt;
@@ -879,6 +907,23 @@ export class F1Physics {
     // Tire thermal/wear update from this step's slip energy (grip applies next step)
     stepTireThermal(this.telemetry.tires, dt, this.telemetry.wheels, Math.hypot(this.vf, this.vr));
 
+    // Asymmetric aerodynamic & damaged bodywork drag pull when missing a wing, sidepod, or wheel
+    const asymLeft =
+      (damage.frontWingLeft >= DETACH_THRESHOLD ? 0.14 : damage.hangingWingLeft * 0.11) +
+      damage.sidepodLeft * 0.09 +
+      (damage.wheelDetachedFL ? 0.22 : 0) +
+      (damage.wheelDetachedRL ? 0.16 : 0);
+    const asymRight =
+      (damage.frontWingRight >= DETACH_THRESHOLD ? 0.14 : damage.hangingWingRight * 0.11) +
+      damage.sidepodRight * 0.09 +
+      (damage.wheelDetachedFR ? 0.22 : 0) +
+      (damage.wheelDetachedRR ? 0.16 : 0);
+    const asymDelta = asymRight - asymLeft; // + = more drag on right side -> pulls/yaws right (+yawTorque)
+    if (Math.abs(asymDelta) > 1e-4 && speedSq > 4) {
+      sumYawTorque += asymDelta * speedSq * 0.95;
+      sumForceRight += asymDelta * speedSq * 0.18;
+    }
+
     // Track grade component along car forward direction (gravity slows uphill, aids downhill!)
     const gradeSin = clamp(fwdWorldX * sample.tangent.x + fwdWorldZ * sample.tangent.z, -1, 1) * sample.tangent.y;
     sumForceFwd -= this.mass * this.gravity * gradeSin;
@@ -922,21 +967,22 @@ export class F1Physics {
     this.x += worldVx * dt;
     this.z += worldVz * dt;
 
-    // Soft barrier collision at runoff edge so car slides cleanly instead of leaving world
+    // Soft barrier collision at runoff edge: authentic bounce restitution, off-center yaw spin kick, no wall-sticking
     const postSample = this.circuit.samplePoint(this.x, this.z, sample.index);
     if (postSample.wallPenetration > 0) {
-      this.x += postSample.wallPushDirX * postSample.wallPenetration;
-      this.z += postSample.wallPushDirZ * postSample.wallPenetration;
+      // Clear barrier with a small 4 cm margin so chassis never wedges or sticks inside walls
+      const pushOut = postSample.wallPenetration + 0.04;
+      this.x += postSample.wallPushDirX * pushOut;
+      this.z += postSample.wallPushDirZ * pushOut;
 
       const nX = postSample.wallPushDirX; // barrier normal (points back toward track)
       const nZ = postSample.wallPushDirZ;
       const vDotWall = worldVx * nX + worldVz * nZ;
+      const nF = nX * -newSin + nZ * -newCos;
+      const nR = nX * newCos + nZ * -newSin;
+
       if (vDotWall < 0) {
         const impactSpeedMs = -vDotWall;
-
-        // Barrier normal in car local frame (fwd = +forward, right = +right)
-        const nF = nX * -newSin + nZ * -newCos;
-        const nR = nX * newCos + nZ * -newSin;
 
         // Contact point = bodywork support point toward the wall: angled hits strike a corner,
         // near-parallel swipes strike the side, square hits strike the nose/rear crash structure.
@@ -952,44 +998,48 @@ export class F1Physics {
         const vpN = vpF * nF + vpR * nR;
 
         if (vpN < 0) {
-          // Rigid-body impulse at contact: restitution falls as the crash structure deforms plastically
-          const restitution = clamp(0.35 - impactSpeedMs * 0.006, 0.1, 0.35);
+          // Rigid-body impulse at contact: crisp TecPro/Armco rebound tapering as crash structure deforms
+          const restitution = clamp(0.42 - impactSpeedMs * 0.0055, 0.16, 0.42);
           const invMass = 1 / this.mass;
           const armN = localImpactFwd * nR - localImpactX * nF; // yaw lever (+ = clockwise)
           const jN = (-(1 + restitution) * vpN) / (invMass + (armN * armN) / this.yawInertia);
 
-          // Coulomb scrape friction along the barrier (drags the struck corner -> realistic spin)
+          // Coulomb scrape friction along the barrier (tuned so angled glances spin cleanly off instead of sticking)
           const tF = -nR;
           const tR = nF;
           const vpT = vpF * tF + vpR * tR;
           const armT = localImpactFwd * tR - localImpactX * tF;
           const jTStick = -vpT / (invMass + (armT * armT) / this.yawInertia);
-          const jTMax = this.barrierFriction * jN;
+          const effectiveBarrierFric = damage.terminalCrash ? this.barrierFriction : 0.36;
+          const jTMax = effectiveBarrierFric * jN;
           const jT = clamp(jTStick, -jTMax, jTMax);
 
           const impF = nF * jN + tF * jT;
           const impR = nR * jN + tR * jT;
           this.vf += impF * invMass;
           this.vr += impR * invMass;
-          this.yawRate = clamp(
-            this.yawRate + (localImpactFwd * impR - localImpactX * impF) / this.yawInertia,
-            -7,
-            7
-          );
+
+          // Authentic off-center angular yaw spin impulse (glancing a wall with front-left kicks/spins nose right!)
+          const rawYawImpulse = (localImpactFwd * impR - localImpactX * impF) / this.yawInertia;
+          const isGlancingCorner = Math.abs(dirF) > 0.15 && Math.abs(dirR) > 0.15;
+          const cornerSpinBoost = isGlancingCorner ? 1.38 : 1.08;
+          this.yawRate = clamp(this.yawRate + rawYawImpulse * cornerSpinBoost, -9.5, 9.5);
         }
 
-        // Guarantee the CG no longer moves into the barrier after resolution
+        // Guarantee clean rebound away from the barrier so the chassis never glues to TecPro/Armco
         const postVx = -newSin * this.vf + newCos * this.vr;
         const postVz = -newCos * this.vf - newSin * this.vr;
         const postDot = postVx * nX + postVz * nZ;
-        if (postDot < 0) {
-          this.vf -= postDot * nF;
-          this.vr -= postDot * nR;
+        const minBounce = impactSpeedMs > 3.5 ? clamp(impactSpeedMs * 0.22, 0.9, 6.0) : 0.25;
+        if (postDot < minBounce) {
+          const addN = minBounce - postDot;
+          this.vf += addN * nF;
+          this.vr += addN * nR;
         }
 
         const worldImpactX = this.x + -newSin * localImpactFwd + newCos * localImpactX;
         const worldImpactZ = this.z + -newCos * localImpactFwd - newSin * localImpactX;
-        applyImpactToDamage(
+        const impEvent = applyImpactToDamage(
           this.telemetry.damage,
           this.settings.damageMode,
           impactSpeedMs,
@@ -998,19 +1048,43 @@ export class F1Physics {
           { x: worldImpactX, y: postSample.height + 0.3, z: worldImpactZ },
           { x: nX, z: nZ }
         );
+
+        // Immediate visceral physical feedback on heavy barrier hits & wheel tears
+        if (impEvent) {
+          const jolt = impEvent.severity;
+          this.pitchVisual = clamp(this.pitchVisual - Math.sign(localImpactFwd || 1) * jolt * 0.045, -0.15, 0.12);
+          this.rollVisual = clamp(this.rollVisual + Math.sign(localImpactX || 1) * jolt * 0.055, -0.16, 0.16);
+          if (impEvent.detachedParts.some((p) => p.startsWith('wheel'))) {
+            // Wheel ripping off catches the barrier/upright and violently whips the chassis into a spin
+            const kickDir = localImpactX <= 0 ? 1 : -1;
+            this.yawRate = clamp(this.yawRate + kickDir * clamp(impactSpeedMs * 0.1, 1.8, 3.8), -9.5, 9.5);
+          }
+        }
+      } else if (postSample.wallPenetration > 0.08) {
+        // Resting/pinned contact along a curved wall: gently separate so the car never gets trapped
+        this.vf += 0.6 * nF;
+        this.vr += 0.6 * nR;
       }
     }
 
-    this.y = postSample.height;
+    // Broken suspension & detached wheels drop that corner's ride height and tilt the chassis toward the tarmac
+    const dropFL = damage.wheelDetachedFL ? 0.22 : damage.suspensionFL * 0.055;
+    const dropFR = damage.wheelDetachedFR ? 0.22 : damage.suspensionFR * 0.055;
+    const dropRL = damage.wheelDetachedRL ? 0.22 : damage.suspensionRL * 0.055;
+    const dropRR = damage.wheelDetachedRR ? 0.22 : damage.suspensionRR * 0.055;
+    const avgCornerDrop = (dropFL + dropFR + dropRL + dropRR) * 0.25;
+    this.y = postSample.height - avgCornerDrop * 0.52;
 
     // Smooth filtered G-forces & suspension pitch/roll for cockpit immersion
     const gFilter = Math.min(1, dt * 16);
     this.axFilt += (ax - this.axFilt) * gFilter;
     this.ayFilt += (ay - this.ayFilt) * gFilter;
 
-    // Suspension visual pitch (braking ax < 0 dives nose down; accel ax > 0 lifts nose slightly)
-    const targetPitch = clamp(this.axFilt * 0.0011, -0.04, 0.025);
-    const targetRoll = clamp(this.ayFilt * 0.0014, -0.04, 0.04);
+    // Suspension visual pitch (braking ax < 0 dives nose down; dropped front corners dip nose toward tarmac)
+    const damagePitch = (dropRL + dropRR - (dropFL + dropFR)) * 0.18;
+    const damageRoll = (dropFL + dropRL - (dropFR + dropRR)) * 0.22;
+    const targetPitch = clamp(this.axFilt * 0.0011 + damagePitch, -0.14, 0.1);
+    const targetRoll = clamp(this.ayFilt * 0.0014 + damageRoll, -0.16, 0.16);
     this.pitchVisual += (targetPitch - this.pitchVisual) * Math.min(1, dt * 14);
     this.rollVisual += (targetRoll - this.rollVisual) * Math.min(1, dt * 14);
 

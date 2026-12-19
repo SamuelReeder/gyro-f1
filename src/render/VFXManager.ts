@@ -176,8 +176,12 @@ class SparkPool {
       const uz = sx * dy - sy * dx;
 
       const lifeFrac = this.life[i] / this.maxLife[i];
-      const len = Math.min(0.6, Math.max(0.05, speed * 0.021));
-      const w = 0.024 * (0.55 + 0.45 * lifeFrac);
+      const tint = this.tint[i];
+      const isFlashStreak = tint >= 1.5;
+      const len = isFlashStreak
+        ? Math.min(0.95, Math.max(0.12, speed * 0.032))
+        : Math.min(0.65, Math.max(0.05, speed * 0.022));
+      const w = (isFlashStreak ? 0.036 : 0.024) * (0.55 + 0.45 * lifeFrac);
 
       const o = i * 16;
       m[o] = sx * w; m[o + 1] = sy * w; m[o + 2] = sz * w; m[o + 3] = 0;
@@ -185,18 +189,24 @@ class SparkPool {
       m[o + 8] = dx * len; m[o + 9] = dy * len; m[o + 10] = dz * len; m[o + 11] = 0;
       m[o + 12] = px; m[o + 13] = py; m[o + 14] = pz; m[o + 15] = 1;
 
-      // Heat ramp: white-hot -> gold -> orange -> out
+      // Heat ramp: blinding white-hot flash -> fiery orange-gold -> ember out
       const h = lifeFrac;
-      const b = Math.min(1, lifeFrac * 2.4) * 1.25;
-      const tint = this.tint[i];
-      const gStart = 0.95 - 0.12 * tint;
-      const gEnd = 0.38 - 0.12 * tint;
-      const bStart = 0.75 - 0.25 * tint;
-      const bEnd = 0.06;
       const co = i * 3;
-      c[co] = b;
-      c[co + 1] = (gEnd + (gStart - gEnd) * h) * b;
-      c[co + 2] = (bEnd + (bStart - bEnd) * h * h) * b;
+      if (isFlashStreak) {
+        const b = Math.min(1, lifeFrac * 2.8) * 1.95;
+        c[co] = b;
+        c[co + 1] = (0.34 + 0.64 * Math.pow(h, 0.7)) * b;
+        c[co + 2] = (0.04 + 0.92 * h * h) * b;
+      } else {
+        const b = Math.min(1, lifeFrac * 2.4) * (1.28 + 0.22 * tint);
+        const gStart = 0.96 - 0.08 * tint;
+        const gEnd = 0.36 - 0.1 * tint;
+        const bStart = 0.78 - 0.2 * tint;
+        const bEnd = 0.05;
+        c[co] = b;
+        c[co + 1] = (gEnd + (gStart - gEnd) * h) * b;
+        c[co + 2] = (bEnd + (bStart - bEnd) * h * h) * b;
+      }
       i++;
     }
     this.mesh.count = this.count;
@@ -781,6 +791,162 @@ class SkidMarks {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Incandescent Impact Flash: brief additive fiery orange-white flash burst at barrier contact
+// ---------------------------------------------------------------------------------------------
+
+function createFlashTexture(): THREE.DataTexture {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size - 0.5;
+      const v = (y + 0.5) / size - 0.5;
+      const r = Math.sqrt(u * u + v * v) * 2;
+      const core = Math.exp(-r * r * 7.5);
+      const halo = Math.exp(-r * r * 2.2) * 0.55;
+      const edge = clamp01(1 - r);
+      const a = clamp01((core + halo) * edge);
+      const o = (y * size + x) * 4;
+      data[o] = 255;
+      data[o + 1] = Math.round(clamp01(0.5 + 0.5 * core) * 255);
+      data[o + 2] = Math.round(clamp01(0.12 + 0.88 * core * core) * 255);
+      data[o + 3] = Math.round(a * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+class ImpactFlashPool {
+  public readonly mesh: THREE.InstancedMesh;
+  private readonly cap: number;
+  private count = 0;
+  private readonly px: Float32Array;
+  private readonly py: Float32Array;
+  private readonly pz: Float32Array;
+  private readonly life: Float32Array;
+  private readonly maxLife: Float32Array;
+  private readonly size0: Float32Array;
+  private readonly size1: Float32Array;
+  private readonly alphaAttr: THREE.InstancedBufferAttribute;
+  private readonly matArr: Float32Array;
+  private readonly colArr: Float32Array;
+  private readonly alphaArr: Float32Array;
+
+  constructor(cap: number) {
+    this.cap = cap;
+    this.px = new Float32Array(cap);
+    this.py = new Float32Array(cap);
+    this.pz = new Float32Array(cap);
+    this.life = new Float32Array(cap);
+    this.maxLife = new Float32Array(cap);
+    this.size0 = new Float32Array(cap);
+    this.size1 = new Float32Array(cap);
+
+    const geo = new THREE.PlaneGeometry(1, 1);
+    this.alphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+    this.alphaAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('instanceAlpha', this.alphaAttr);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: createFlashTexture(),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      fog: false,
+    });
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute float instanceAlpha;\nvarying float vInstAlpha;'
+        )
+        .replace(
+          '#include <project_vertex>',
+          [
+            'vInstAlpha = instanceAlpha;',
+            'vec4 mvPosition = modelViewMatrix * vec4( instanceMatrix[3].xyz, 1.0 );',
+            'mvPosition.xy += mat2( instanceMatrix[0].xy, instanceMatrix[1].xy ) * transformed.xy;',
+            'gl_Position = projectionMatrix * mvPosition;',
+          ].join('\n')
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vInstAlpha;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vInstAlpha;');
+    };
+    mat.customProgramCacheKey = () => 'vfx-impact-flash-v1';
+
+    this.mesh = new THREE.InstancedMesh(geo, mat, cap);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+    this.matArr = this.mesh.instanceMatrix.array as Float32Array;
+    this.colArr = this.mesh.instanceColor.array as Float32Array;
+    this.alphaArr = this.alphaAttr.array as Float32Array;
+  }
+
+  public spawn(x: number, y: number, z: number, life: number, size0: number, size1: number): void {
+    const i = this.count < this.cap ? this.count++ : 0;
+    this.px[i] = x; this.py[i] = y; this.pz[i] = z;
+    this.life[i] = life; this.maxLife[i] = life;
+    this.size0[i] = size0; this.size1[i] = size1;
+  }
+
+  private copy(dst: number, src: number): void {
+    this.px[dst] = this.px[src]; this.py[dst] = this.py[src]; this.pz[dst] = this.pz[src];
+    this.life[dst] = this.life[src]; this.maxLife[dst] = this.maxLife[src];
+    this.size0[dst] = this.size0[src]; this.size1[dst] = this.size1[src];
+  }
+
+  public update(dt: number): void {
+    const m = this.matArr;
+    const c = this.colArr;
+    const al = this.alphaArr;
+    let i = 0;
+    while (i < this.count) {
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) {
+        this.copy(i, --this.count);
+        continue;
+      }
+      const lf = this.life[i] / this.maxLife[i];
+      const age = 1 - lf;
+      const s = this.size0[i] + (this.size1[i] - this.size0[i]) * (1 - lf * lf);
+      const o = i * 16;
+      m[o] = s; m[o + 1] = 0; m[o + 2] = 0; m[o + 3] = 0;
+      m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0;
+      m[o + 8] = 0; m[o + 9] = 0; m[o + 10] = 1; m[o + 11] = 0;
+      m[o + 12] = this.px[i]; m[o + 13] = this.py[i]; m[o + 14] = this.pz[i]; m[o + 15] = 1;
+
+      const b = 1.65 * Math.pow(lf, 0.75);
+      const co = i * 3;
+      c[co] = b;
+      c[co + 1] = (0.42 + 0.56 * lf) * b;
+      c[co + 2] = (0.08 + 0.85 * lf * lf) * b;
+      al[i] = clamp01((age < 0.08 ? age / 0.08 : 1) * Math.pow(lf, 1.35));
+      i++;
+    }
+    this.mesh.count = this.count;
+    this.mesh.visible = this.count > 0;
+    if (this.count > 0) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.mesh.instanceColor!.needsUpdate = true;
+      this.alphaAttr.needsUpdate = true;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // VFXManager
 // ---------------------------------------------------------------------------------------------
 
@@ -789,6 +955,7 @@ export class VFXManager {
 
   private readonly sparks: SparkPool;
   private readonly dust: DustPool;
+  private readonly flashes: ImpactFlashPool;
   private readonly skids: SkidMarks;
   private readonly carbonShards: RigidPool;
   private readonly paintShards: RigidPool;
@@ -799,6 +966,7 @@ export class VFXManager {
 
   private floorSparkAccum = 0;
   private kerbSparkAccum = 0;
+  private damageSparkAccum = 0;
   private dustAccum = [0, 0];
   private bottomingTimer = 0.8;
   private bottomingBurst = 0;
@@ -808,19 +976,20 @@ export class VFXManager {
     this.group.name = 'VFXManager';
 
     this.skids = new SkidMarks();
-    this.sparks = new SparkPool(900);
-    this.dust = new DustPool(320);
+    this.sparks = new SparkPool(1350);
+    this.dust = new DustPool(480);
+    this.flashes = new ImpactFlashPool(10);
 
     const carbonMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.12 });
     const paintMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.35 });
     const rubberMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 });
 
     const shardGeo = createShardGeometry();
-    this.carbonShards = new RigidPool(shardGeo, carbonMat, 90, 0.5, 0.5, 0.02);
-    this.paintShards = new RigidPool(shardGeo, paintMat, 60, 0.5, 0.5, 0.02);
+    this.carbonShards = new RigidPool(shardGeo, carbonMat, 110, 0.5, 0.5, 0.02);
+    this.paintShards = new RigidPool(shardGeo, paintMat, 70, 0.5, 0.5, 0.02);
 
-    this.wingPlanes = new RigidPool(new THREE.BoxGeometry(1.0, 0.03, 0.34), paintMat, 6, 0.5, 0.015, 0.17);
-    this.endplates = new RigidPool(new THREE.BoxGeometry(0.025, 0.3, 0.46), carbonMat, 6, 0.0125, 0.15, 0.23);
+    this.wingPlanes = new RigidPool(new THREE.BoxGeometry(1.0, 0.03, 0.34), paintMat, 8, 0.5, 0.015, 0.17);
+    this.endplates = new RigidPool(new THREE.BoxGeometry(0.025, 0.3, 0.46), carbonMat, 8, 0.0125, 0.15, 0.23);
     const noseGeo = new THREE.ConeGeometry(0.17, 1.0, 12);
     noseGeo.rotateX(-Math.PI / 2); // tip toward -Z
     this.noses = new RigidPool(noseGeo, paintMat, 3, 0.17, 0.17, 0.5);
@@ -832,6 +1001,7 @@ export class VFXManager {
       this.skids.mesh,
       this.dust.mesh,
       this.sparks.mesh,
+      this.flashes.mesh,
       this.carbonShards.mesh,
       this.paintShards.mesh,
       this.wingPlanes.mesh,
@@ -859,6 +1029,7 @@ export class VFXManager {
 
     this.sparks.update(dt);
     this.dust.update(dt);
+    this.flashes.update(dt);
     this.carbonShards.update(dt);
     this.paintShards.update(dt);
     this.wingPlanes.update(dt);
@@ -922,19 +1093,87 @@ export class VFXManager {
       );
     }
 
-    // --- Impact sparks: fierce orange-white fan off the barrier normal ---
-    const sparkCount = Math.round(90 + 260 * sev);
-    for (let k = 0; k < sparkCount; k++) {
-      const spd = rand(5, 24) * (0.6 + 0.6 * sev);
-      let dx = nx + rand(-0.9, 0.9) + tx * rand(-0.8, 0.8);
-      let dy = rand(0.1, 1.1);
-      let dz = nz + rand(-0.9, 0.9) + tz * rand(-0.8, 0.8);
+    // --- Incandescent barrier impact flash glow (white-hot -> fiery orange) ---
+    this.flashes.spawn(
+      ox + nx * 0.18,
+      oy + 0.38,
+      oz + nz * 0.18,
+      0.11 + 0.08 * sev,
+      0.95 + 1.15 * sev,
+      2.6 + 3.2 * sev
+    );
+    if (sev >= 0.45) {
+      this.flashes.spawn(
+        ox + nx * 0.35 + tx * rand(-0.4, 0.4),
+        oy + rand(0.25, 0.65),
+        oz + nz * 0.35 + tz * rand(-0.4, 0.4),
+        0.13 + 0.09 * sev,
+        0.75 + 0.9 * sev,
+        2.1 + 2.6 * sev
+      );
+    }
+
+    // --- High-intensity incandescent white/orange flash streaks off the barrier contact ---
+    const flashStreakCount = Math.round(28 + 80 * sev);
+    for (let k = 0; k < flashStreakCount; k++) {
+      const spd = rand(10, 32) * (0.65 + 0.65 * sev);
+      let dx = nx * 1.15 + rand(-0.85, 0.85) + tx * rand(-0.95, 0.95);
+      let dy = rand(0.08, 0.95);
+      let dz = nz * 1.15 + rand(-0.85, 0.85) + tz * rand(-0.95, 0.95);
       const dl = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
       dx /= dl; dy /= dl; dz /= dl;
       this.sparks.spawn(
-        ox + rand(-0.3, 0.3), oy + rand(0.1, 0.6), oz + rand(-0.3, 0.3),
+        ox + rand(-0.25, 0.25), oy + rand(0.15, 0.6), oz + rand(-0.25, 0.25),
+        dx * spd + cvx * 0.28, dy * spd, dz * spd + cvz * 0.28,
+        rand(0.18, 0.52), ground, 2
+      );
+    }
+
+    // --- Impact sparks: fierce orange-white fan off the barrier normal ---
+    const sparkCount = Math.round(110 + 300 * sev);
+    for (let k = 0; k < sparkCount; k++) {
+      const spd = rand(5, 25) * (0.6 + 0.65 * sev);
+      let dx = nx + rand(-0.9, 0.9) + tx * rand(-0.85, 0.85);
+      let dy = rand(0.1, 1.15);
+      let dz = nz + rand(-0.9, 0.9) + tz * rand(-0.85, 0.85);
+      const dl = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+      dx /= dl; dy /= dl; dz /= dl;
+      this.sparks.spawn(
+        ox + rand(-0.32, 0.32), oy + rand(0.1, 0.62), oz + rand(-0.32, 0.32),
         dx * spd + cvx * 0.3, dy * spd, dz * spd + cvz * 0.3,
-        rand(0.35, 1.1), ground, 1
+        rand(0.35, 1.15), ground, 1
+      );
+    }
+
+    // --- Dense carbon-composite & TecPro dust cloud burst on barrier impact ---
+    const cloudCount = Math.round(12 + 32 * sev);
+    for (let k = 0; k < cloudCount; k++) {
+      const out = rand(1.4, 7.5) * power;
+      const tan = rand(-5.2, 5.2) * power;
+      const carry = rand(0.14, 0.42);
+      const isCarbonSoot = Math.random() < 0.72;
+      let r: number, g: number, b: number;
+      if (isCarbonSoot) {
+        const dark = rand(0.06, 0.17);
+        r = dark; g = dark * 1.0; b = dark * 1.08;
+      } else {
+        // Barrier ash / concrete / tire-wall dust puff
+        const ash = rand(0.28, 0.46);
+        r = ash; g = ash * 0.96; b = ash * 0.9;
+      }
+      this.dust.spawn(
+        ox + nx * rand(0.1, 0.8) + tx * rand(-0.7, 0.7),
+        oy + rand(0.18, 0.85),
+        oz + nz * rand(0.1, 0.8) + tz * rand(-0.7, 0.7),
+        nx * out + tx * tan + cvx * carry,
+        rand(1.4, 5.2) * (0.65 + 0.65 * sev),
+        nz * out + tz * tan + cvz * carry,
+        rand(0.85, 1.95) * (0.8 + 0.45 * sev),
+        rand(0.45, 0.9) * (0.8 + 0.4 * sev),
+        rand(2.0, 4.2) * (0.75 + 0.55 * sev),
+        rand(0.46, 0.78) * (0.65 + 0.35 * sev),
+        ground,
+        r, g, b
       );
     }
 
@@ -970,9 +1209,23 @@ export class VFXManager {
         case 'noseCone':
           launchChunk(this.noses, 0, 1, CR, CG, CB);
           break;
+        case 'rearWing':
+          launchChunk(this.wingPlanes, 0, 1.05, KC, KC, KC * 1.1);
+          launchChunk(this.endplates, -1, 1.1, CR, CG, CB);
+          launchChunk(this.endplates, 1, 1.1, CR, CG, CB);
+          break;
+        case 'sidepodLeft':
+        case 'sidepodRight': {
+          const side = part === 'sidepodLeft' ? -1 : 1;
+          launchChunk(this.wingPlanes, side, 0.95, CR, CG, CB);
+          launchChunk(this.endplates, side, 0.9, KC, KC, KC * 1.1);
+          break;
+        }
         case 'wheelFL':
-        case 'wheelFR': {
-          const side = part === 'wheelFL' ? -1 : 1;
+        case 'wheelFR':
+        case 'wheelRL':
+        case 'wheelRR': {
+          const side = part === 'wheelFL' || part === 'wheelRL' ? -1 : 1;
           launchChunk(this.tires, side, 1, 0.018, 0.018, 0.018);
           launchChunk(this.endplates, side, 0.8, KC, KC, KC * 1.1); // suspension/fairing fragment
           break;
@@ -1043,6 +1296,16 @@ export class VFXManager {
     if (t.wheels[0].onKerb || t.wheels[2].onKerb) kerbBias -= 0.25;
     if (t.wheels[1].onKerb || t.wheels[3].onKerb) kerbBias += 0.25;
 
+    // Scraping broken corner / detached wheel / hanging front wing sparks
+    const dmg = t.damage;
+    const anyWheelOff = dmg.wheelDetachedFL || dmg.wheelDetachedFR || dmg.wheelDetachedRL || dmg.wheelDetachedRR;
+    const anyHanging = dmg.hangingWingLeft > 0.3 || dmg.hangingWingRight > 0.3;
+    if ((anyWheelOff || anyHanging) && t.speedMs > 5) {
+      this.damageSparkAccum += dt * (95 + t.speedMs * 7.5) * (anyWheelOff ? 1.25 : 0.65);
+    } else {
+      this.damageSparkAccum = 0;
+    }
+
     const ground = t.y + 0.03;
     while (this.floorSparkAccum >= 1) {
       this.floorSparkAccum -= 1;
@@ -1051,6 +1314,13 @@ export class VFXManager {
     while (this.kerbSparkAccum >= 1) {
       this.kerbSparkAccum -= 1;
       this.emitFloorSpark(t, cosY, sinY, carVx, carVz, rightX, rightZ, ground, kerbBias, 4.8);
+    }
+    while (this.damageSparkAccum >= 1) {
+      this.damageSparkAccum -= 1;
+      let biasX = 0;
+      if (dmg.wheelDetachedFL || dmg.wheelDetachedRL || dmg.hangingWingLeft > 0.3) biasX -= 0.45;
+      if (dmg.wheelDetachedFR || dmg.wheelDetachedRR || dmg.hangingWingRight > 0.3) biasX += 0.45;
+      this.emitFloorSpark(t, cosY, sinY, carVx, carVz, rightX, rightZ, ground, biasX, 4.4);
     }
   }
 
